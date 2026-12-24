@@ -45,6 +45,10 @@
 #include "bmlisa.h"
 #include "lisa.h"
 #include "osd.h"
+#include "profiles.h"
+#include "screen_capture.h"
+#include "webjob.h"
+#include "../update/update.h"
 
 /* ---- Settings ---------------------------------------------------------------- */
 
@@ -72,7 +76,7 @@ static int path_is_complete(const char *path)
 }
 
 /* PATH in the card's DIR folder ("" for the root). */
-static void card_path(char *path, size_t size, const char *dir, const char *name)
+void bmlisa_card_path(char *path, size_t size, const char *dir, const char *name)
 {
 	const char *root = bmlisa_sd_root();
 	size_t len = strlen(root);
@@ -80,22 +84,24 @@ static void card_path(char *path, size_t size, const char *dir, const char *name
 	         dir, dir[0] && name[0] ? "/" : "", name);
 }
 
+/* One of the running profile's (profiles.c). */
 static void save_setting(const char *name, const char *value)
 {
-	if (!host_option_set(name, value) || !host_options_save())
+	if (!bmlisa_option_save(name, value))
 		printf("BMLisa: cannot save %s= in bmlisa.cfg\n", name);
 }
 
 /* ---- Video ------------------------------------------------------------------- */
 
 /* The frame buffer: the Lisa's screen, and room for the on-screen display's
-   640x460. */
+   640x460 and the updater's 640x480. */
 #define FB_W LISA_SCREEN_W
-#define FB_H 460
+#define FB_H 480
 
 static uint16_t *fb_pixels;
 static int fb_pitch_px;
 static int osd_view;
+static int updating;       /* the updater has the screen (src/update/) */
 
 static double refresh_rate = 60.0;
 static int vsync_lock;
@@ -111,7 +117,9 @@ uint16_t *bmlisa_framebuffer(int *pitch_px)
 static void apply_view(void)
 {
 	double aspect = 4.0 / 3.0 * host_option_double("aspect", 1.0);
-	if (osd_view)
+	if (updating)
+		host_video_set_view(0, 0, 640, 480, 4.0 / 3.0);
+	else if (osd_view)
 		host_video_set_view(0, 0, 640, 460, 640.0 / 460.0);
 	else
 		host_video_set_view(0, 0, LISA_SCREEN_W, LISA_SCREEN_H, aspect);
@@ -132,6 +140,14 @@ static void clear_framebuffer(void)
 	int y;
 	for (y = 0; y < FB_H; y++)
 		memset(fb_pixels + y * fb_pitch_px, 0, FB_W * 2);
+}
+
+/* The updater takes the screen, or gives it back. */
+void bmlisa_updating(int on)
+{
+	updating = on;
+	clear_framebuffer();
+	apply_view();
 }
 
 static void measure_refresh_rate(void)
@@ -199,11 +215,11 @@ void bmlisa_display_mode_changed(void)
 static const struct {
 	const char *key;            /* monitor= */
 	const char *name;
-	uint16_t rgb565;            /* the phosphor's colour */
+	unsigned rgb;               /* the phosphor's colour */
 } monitors[BMLISA_MONITORS] = {
-	{"white", "White", 0xffff},
-	{"green", "Green", (0x33 >> 3) << 11 | (0xff >> 2) << 5 | (0x33 >> 3)},
-	{"amber", "Amber", (0xff >> 3) << 11 | (0xb0 >> 2) << 5 | 0},
+	{"white", "White", 0xffffff},
+	{"green", "Green", 0x33ff33},
+	{"amber", "Amber", 0xffb000},
 };
 
 static int monitor;
@@ -227,9 +243,14 @@ void bmlisa_set_monitor(int m)
 	redraw_all = TRUE;
 }
 
+unsigned bmlisa_monitor_colour(void)
+{
+	return monitors[monitor].rgb;
+}
+
 static int monitor_from_option(void)
 {
-	const char *want = host_option("monitor", "white");
+	const char *want = bmlisa_option("monitor", "white");
 	int m;
 	for (m = 0; m < BMLISA_MONITORS; m++)
 		if (strcmp(want, monitors[m].key) == 0)
@@ -244,7 +265,8 @@ static void copy_screen(void)
 {
 	int changed, y;
 	const uint8_t *screen = bmlisa_lisa_screen(&changed);
-	uint16_t on = monitors[monitor].rgb565;
+	unsigned rgb = monitors[monitor].rgb;
+	uint16_t on = (rgb >> 19 & 31) << 11 | (rgb >> 10 & 63) << 5 | (rgb >> 3 & 31);
 	int first = changed || redraw_all ? 0 : LISA_SCREEN_H - OSD_OVERLAY_LINES;
 	redraw_all = FALSE;
 	for (y = first; y < LISA_SCREEN_H; y++) {
@@ -310,11 +332,10 @@ int bmlisa_machine_available(int machine)
 	    && rom_is_there("vidstate.rom", 256);
 }
 
-/* The model to start: machine= if its ROMs are there, else the first that
-   has them. */
-static int choose_machine(void)
+/* The model for the setting WANT (machine=): that one if its ROMs are there,
+   else the first that has them. */
+int bmlisa_choose_machine(const char *want)
 {
-	const char *want = host_option("machine", "auto");
 	int m;
 	for (m = 0; m < BMLISA_MACHINES; m++)
 		if (strcmp(want, machines[m].key) == 0 && bmlisa_machine_available(m))
@@ -333,6 +354,11 @@ int bmlisa_machine(void)
 const char *bmlisa_machine_name(int machine)
 {
 	return machine >= 0 && machine < BMLISA_MACHINES ? machines[machine].name : "none";
+}
+
+const char *bmlisa_machine_key(int machine)
+{
+	return machine >= 0 && machine < BMLISA_MACHINES ? machines[machine].key : "auto";
 }
 
 /* IDLE starts its Lisa once: another model starts after a reboot. */
@@ -403,34 +429,51 @@ int bmlisa_insert_floppy(const char *path, int drive)
 	return TRUE;
 }
 
-/* The hard disk image from harddisk= (a path on the card), or
-   disks/profile.raw; made, blank (10 MB, as a ProFile-10), if it isn't
-   there, so that an operating system can be installed on it. */
-static int open_hard_disk(void)
+/* The hard disk image for the setting WANT (harddisk=, a path on the card):
+   "" for none (ejected), or disks/profile.raw if it isn't set. */
+void bmlisa_hard_disk_path(const char *want, char *path, size_t size)
 {
-	const char *want = host_option("harddisk", "");
 	struct stat st;
-	FILE *f;
-	if (strcmp(want, "none") == 0) {
-		/* Ejected (the menu): no ProFile. */
-		hard_disk[0] = '\0';
-		printf("BMLisa: no hard disk\n");
-		return TRUE;
-	}
-	if (path_is_complete(want))
-		snprintf(hard_disk, sizeof hard_disk, "%s", want);
+	if (strcmp(want, "none") == 0)
+		path[0] = '\0';
+	else if (path_is_complete(want))
+		snprintf(path, size, "%s", want);
 	else if (want[0] != '\0')
-		card_path(hard_disk, sizeof hard_disk, "", want);
+		bmlisa_card_path(path, size, "", want);
 	else {
 		/* disks/profile.raw, or LisaEm's disks/profile.dc42 if only that
 		   is there. */
-		char dc42[sizeof hard_disk];
-		card_path(hard_disk, sizeof hard_disk, "disks", "profile.raw");
-		card_path(dc42, sizeof dc42, "disks", "profile.dc42");
-		if (stat(hard_disk, &st) != 0 && stat(dc42, &st) == 0)
-			snprintf(hard_disk, sizeof hard_disk, "%s", dc42);
+		char dc42[512];
+		bmlisa_card_path(path, size, "disks", "profile.raw");
+		bmlisa_card_path(dc42, sizeof dc42, "disks", "profile.dc42");
+		if (stat(path, &st) != 0 && stat(dc42, &st) == 0)
+			snprintf(path, size, "%s", dc42);
 	}
-	if (stat(hard_disk, &st) != 0) {
+}
+
+static int is_hard_disk_image(const char *path);
+
+/* The profile's hard disk. Main's is made, blank (10 MB, as a ProFile-10), if
+   it isn't there, so that an operating system can be installed on it;
+   another profile then starts without one, and says so, or its message
+   would keep the menu, and the way to the other profiles, from opening. */
+static int open_hard_disk(void)
+{
+	struct stat st;
+	FILE *f;
+	bmlisa_hard_disk_path(bmlisa_option("harddisk", ""), hard_disk, sizeof hard_disk);
+	if (hard_disk[0] == '\0') {
+		printf("BMLisa: no hard disk\n");
+		return TRUE;
+	}
+	if (strcmp(bmlisa_profile_running()->id, PROFILE_MAIN) != 0) {
+		if (!is_hard_disk_image(hard_disk)) {
+			printf("BMLisa: %s isn't a ProFile image: no hard disk\n", hard_disk);
+			hard_disk[0] = '\0';
+			osd_notify("The profile's hard disk can't be used.");
+			return TRUE;
+		}
+	} else if (stat(hard_disk, &st) != 0) {
 		if (bmlisa_lisa_make_hard_disk(hard_disk, TRUE))
 			printf("BMLisa: made a blank hard disk, %s\n", hard_disk);
 		else
@@ -444,6 +487,20 @@ static int open_hard_disk(void)
 	fclose(f);
 	printf("BMLisa: hard disk %s\n", hard_disk);
 	return TRUE;
+}
+
+/* The profile's floppy to start with (floppy=), if any. */
+static void insert_first_floppy(void)
+{
+	const char *floppy = bmlisa_option("floppy", "");
+	char path[512];
+	if (floppy[0] == '\0')
+		return;
+	if (path_is_complete(floppy))
+		snprintf(path, sizeof path, "%s", floppy);
+	else
+		bmlisa_card_path(path, sizeof path, "", floppy);
+	bmlisa_insert_floppy(path, 0);
 }
 
 /* A ProFile image of 5 or 10 MB, or one of LisaEm's larger sizes: raw, or
@@ -500,6 +557,34 @@ void bmlisa_restart(void)
 	redraw_all = TRUE;
 }
 
+/* Another profile (profiles.c), of the same model: its Lisa starts as if
+   switched on. */
+void bmlisa_profile_changed(void)
+{
+	char pram[512];
+	bmlisa_eject_floppy(0);
+	bmlisa_eject_floppy(1);
+	bmlisa_lisa_eject_hard_disk();
+	bmlisa_pram_path(pram, sizeof pram);
+	bmlisa_lisa_set_parameter_memory_file(pram);
+	monitor = monitor_from_option();
+	if (!open_hard_disk())
+		hard_disk[0] = '\0';
+	if (hard_disk[0] != '\0' && !bmlisa_lisa_change_hard_disk(hard_disk))
+		hard_disk[0] = '\0';
+	bmlisa_restart();
+	insert_first_floppy();
+}
+
+/* For a screen capture: the Lisa's screen, or NULL while it is off. */
+const uint8_t *bmlisa_capture_screen(void)
+{
+	int changed;
+	/* Asking says that it was seen (copy_screen()). */
+	redraw_all = TRUE;
+	return lisa_off ? NULL : bmlisa_lisa_screen(&changed);
+}
+
 void bmlisa_power_button(void)
 {
 	if (!lisa_off)
@@ -548,7 +633,8 @@ void emu_autostart_interrupt(const char *path)
 
 int bmlisa_pending_requests(void)
 {
-	return request_power >= 0 || request_coldstart || request_autostart;
+	return request_power >= 0 || request_coldstart || request_autostart
+	       || bmlisa_job_pending();
 }
 
 /* A hard disk image becomes the hard disk (and the Lisa starts from it); a
@@ -565,44 +651,67 @@ static void autostart(const char *path)
 	}
 }
 
+/* Reboots or powers off, everything written out: the floppies' checksums as
+   they are taken out. */
+static void power(int off)
+{
+	printf("%s\n", off ? "Shutting down" : "Rebooting");
+	if (bmlisa_lisa_floppy_present(0))
+		bmlisa_lisa_eject_floppy(0);
+	if (bmlisa_lisa_floppy_present(1))
+		bmlisa_lisa_eject_floppy(1);
+	if (!bmlisa_lisa_sync_hard_disk())
+		printf("BMLisa: cannot write the hard disk's checksums\n");
+	sync_files();
+	if (off)
+		host_power_off();
+	else
+		host_reboot();
+}
+
+/* The Lisa can't start, or go on (stop_with()). */
+static int stopped;
+
 static void handle_requests(void)
 {
 	if (request_autostart) {
 		__sync_synchronize();
-		autostart(autostart_path);
+		if (!stopped)
+			autostart(autostart_path);
 		request_autostart = FALSE;
 	}
 	if (request_coldstart) {
 		request_coldstart = FALSE;
 		printf("Web UI: restart\n");
-		bmlisa_restart();
+		if (!stopped)
+			bmlisa_restart();
 	}
+	bmlisa_do_jobs(stopped ? JOBS_UPDATING : JOBS_RUNNING);
 	if (request_power >= 0) {
-		int power_off = request_power;
+		int off = request_power;
 		request_power = -1;
-		printf("%s\n", power_off ? "Shutting down" : "Rebooting");
-		if (!bmlisa_lisa_sync_hard_disk())
-			printf("BMLisa: cannot write the hard disk's checksums\n");
-		sync_files();
-		if (power_off)
-			host_power_off();
-		else
-			host_reboot();
+		power(off);
 	}
 }
 
 static double last_sync_time;
 
+/* While a menu, a message or the updater waits. */
 void bmlisa_idle(void)
 {
 	double now = host_time();
-	if (now - last_sync_time >= 1.0) {
+	bmlisa_refuse_captures();
+	bmlisa_do_jobs(updating || stopped ? JOBS_UPDATING : JOBS_MENU);
+	if (!updating && now - last_sync_time >= 1.0) {
 		last_sync_time = now;
 		sync_files();
 		bmlisa_check_usb_sticks();
 	}
-	if (request_power >= 0)
-		handle_requests();
+	if (request_power >= 0) {
+		int off = request_power;
+		request_power = -1;
+		power(off);
+	}
 }
 
 /* ---- Input --------------------------------------------------------------- */
@@ -624,7 +733,9 @@ static void process_input(void)
 			continue;
 		}
 		if (usage == KEY_MENU) {
-			if (pressed)
+			if (pressed && (host_key_modifiers() & 0x22))   /* a Shift key */
+				bmlisa_capture_key();
+			else if (pressed)
 				open_menu = TRUE;
 			continue;
 		}
@@ -696,6 +807,7 @@ static void show_network_address(void)
 static void stop_with(const char *message)
 {
 	printf("BMLisa: stopped: %s\n", message);
+	stopped = TRUE;
 	osd_open();
 	osd_message(message, FALSE);
 	for (;;) {
@@ -706,11 +818,60 @@ static void stop_with(const char *message)
 }
 
 /* Runs a frame of the Lisa; returns FALSE if it can't go on. */
+/* The frames run since the last look, once a second, and the Lisa's speed
+   then, in percent. */
+static int frames_this_second, speed_percent;
+
+/* The SD card and USB sticks, every 10 s in which they were read or written
+   (circle_fatfs_sectorcache_patch.diff; not in the PC simulator). The Lisa
+   waits for each read and write, and a small write takes a card about as
+   long as a much bigger one, so those of one sector are counted. The log's
+   own few writes don't make a line by themselves, or it would never stop.
+   From BMAtariST. */
+#ifndef BMLISA_HOST_LIBC
+void fatfs_disk_stats(unsigned long long stats[9]);
+
+static void report_card(double now)
+{
+	static unsigned long long last[9];
+	static double since;
+	static int slowest_second = 1000;
+	unsigned long long total[9], d[9];
+	int i;
+	if (speed_percent > 0 && speed_percent < slowest_second)
+		slowest_second = speed_percent;
+	if (now - since < 10.0)
+		return;
+	fatfs_disk_stats(total);
+	for (i = 0; i < 9; i++) {
+		d[i] = total[i] - last[i];
+		last[i] = total[i];
+	}
+	if (d[2] != 0 || d[4] > 10) {
+		printf("card: %llu reads (%llu cached), %llu KB in %.2f s; "
+		       "%llu writes (%llu of one sector), %llu KB in %.2f s, slowest %.0f ms",
+		       d[0], d[1], d[2] / 2, d[3] / 1e6,
+		       d[4], d[5], d[6] / 2, d[7] / 1e6, total[8] / 1e3);
+		if (slowest_second < 1000)      /* not while it is off */
+			printf("; Lisa at %d%% or more", slowest_second);
+		printf("\n");
+	}
+	since = now;
+	slowest_second = 1000;
+}
+#else
+static void report_card(double now)
+{
+	(void) now;
+}
+#endif
+
 static int run_frame(void)
 {
 	int r;
 	if (lisa_off)
 		return TRUE;
+	frames_this_second++;
 	r = bmlisa_lisa_run_frame();
 	if (r == 1)
 		lisa_switched_off();
@@ -729,6 +890,7 @@ void bmlisa_main(void)
 			host_sleep_us(1000000);
 	}
 	fb_pitch_px = pitch / 2;
+	bmlisa_profiles_start();
 	clear_framebuffer();
 	apply_view();
 	/* Where the host can set the video mode (the Pi 4), the display runs
@@ -738,14 +900,20 @@ void bmlisa_main(void)
 	update_sync_mode();
 	monitor = monitor_from_option();
 
-	card_path(rom_dir, sizeof rom_dir, "roms", "");
+	/* An update waiting on the card shows its screen before the Lisa
+	   starts, and reboots if it is installed (src/update/). */
+	update_run_if_pending();
+	if (bmlisa_profiles_message()[0] != '\0')
+		osd_notify(bmlisa_profiles_message());
+
+	bmlisa_card_path(rom_dir, sizeof rom_dir, "roms", "");
 	{
 		/* The Lisa's battery-backed settings (lisa.h). */
 		char pram[512];
-		card_path(pram, sizeof pram, "", "bmlisa.pram");
+		bmlisa_pram_path(pram, sizeof pram);
 		bmlisa_lisa_set_parameter_memory_file(pram);
 	}
-	current_machine = choose_machine();
+	current_machine = bmlisa_choose_machine(bmlisa_option("machine", "auto"));
 	if (current_machine < 0) {
 		printf("BMLisa: no Lisa ROMs in roms/ (see roms/ROMS.txt)\n");
 		stop_with("There are no Lisa ROMs in the roms folder. See roms/ROMS.txt on the card.");
@@ -765,17 +933,7 @@ void bmlisa_main(void)
 		printf("BMLisa: %s\n", err);
 		stop_with(err);
 	}
-	{
-		const char *floppy = host_option("floppy", "");
-		if (floppy[0] != '\0') {
-			char path[512];
-			if (path_is_complete(floppy))
-				snprintf(path, sizeof path, "%s", floppy);
-			else
-				card_path(path, sizeof path, "", floppy);
-			bmlisa_insert_floppy(path, 0);
-		}
-	}
+	insert_first_floppy();
 
 	last_second = start = host_time();
 	frames_run = 0;
@@ -787,8 +945,9 @@ void bmlisa_main(void)
 			open_menu = FALSE;
 			bmlisa_menu();
 			redraw_all = TRUE;
-			start = host_time();
+			start = last_second = host_time();
 			frames_run = 0;
+			frames_this_second = 0;
 		}
 
 		if (fast) {
@@ -823,13 +982,22 @@ void bmlisa_main(void)
 			clear_framebuffer();
 		else
 			copy_screen();
+		if (bmlisa_do_captures()) {
+			/* It took a while. */
+			start = host_time();
+			frames_run = 0;
+		}
 		osd_draw_notification(fb_pixels, fb_pitch_px, FB_W, LISA_SCREEN_H);
 		host_video_present(vsync_lock || fast);
 
 		now = host_time();
 		if (now - last_second >= 1.0) {
+			speed_percent = (int) (frames_this_second / (now - last_second)
+			                       / LISA_FRAME_RATE * 100.0 + 0.5);
+			frames_this_second = 0;
 			last_second = now;
 			sync_files();
+			report_card(now);
 			bmlisa_check_usb_sticks();
 			show_network_address();
 		}

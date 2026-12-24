@@ -17,18 +17,21 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 //
-// From BMC64's src/network_time_sync.cpp, unchanged.
+// From BMC64's src/network_time_sync.cpp, with clock status and manual sync.
 //
-// Modified for BMApple2 and BMLisa.
+// Modified for BMApple2 and BMLisa; the clock status and manual sync are from
+// BMA800XL 2.0.
 //
 
 #include "network_time_sync.h"
+#include "host.h"
 
 #include <circle/logger.h>
 #include <circle/net/dnsclient.h>
 #include <circle/net/netsubsystem.h>
 #include <circle/net/ntpclient.h>
 #include <circle/sched/scheduler.h>
+#include <circle/spinlock.h>
 #include <circle/timer.h>
 
 #include <reent.h>
@@ -55,6 +58,11 @@ bool ConfigureSystemTimeZone(int offset_minutes) {
 
 namespace {
 
+CSpinLock clockLock(TASK_LEVEL);
+host_clock_state state = HOST_CLOCK_OFF;
+bool timeSet = false;
+unsigned nextAttempt = 0;
+
 class NetworkTimeSyncTask : public CTask {
 public:
   explicit NetworkTimeSyncTask(CNetSubSystem *network) : mNetwork(network) {
@@ -62,58 +70,97 @@ public:
   }
 
   void Run(void) override {
-    while (!mNetwork->IsRunning()) {
-      CScheduler::Get()->Sleep(1);
-    }
-
-    // A failed try is tried again soon at first: the first lookup comes
-    // right after DHCP, when the network's DNS can still be slow to answer
-    // (a Pi 5 on Wi-Fi), and the clock then ran from the card's saved
-    // time for 5 minutes or more.
-    unsigned failures = 0;
     for (;;) {
-      CIPAddress server;
-      CDNSClient dns(mNetwork);
-      if (!dns.Resolve("pool.ntp.org", &server)) {
-        CLogger::Get()->Write("ntp", LogWarning,
-                              "Cannot resolve NTP server: pool.ntp.org");
-        CScheduler::Get()->Sleep(RetryDelay(++failures));
+      bool online = mNetwork->IsRunning();
+      clockLock.Acquire();
+      if (!online) {
+        state = HOST_CLOCK_WAITING;
+        clockLock.Release();
+        CScheduler::Get()->Sleep(1);
         continue;
       }
-
-      CNTPClient client(mNetwork);
-      unsigned timestamp = client.GetTime(server);
-      if (timestamp == 0) {
-        CLogger::Get()->Write("ntp", LogWarning,
-                              "Cannot get time from NTP server: pool.ntp.org");
-        CScheduler::Get()->Sleep(RetryDelay(++failures));
+      if (state == HOST_CLOCK_IDLE &&
+          (int)(nextAttempt - CTimer::Get()->GetUptime()) > 0) {
+        clockLock.Release();
+        CScheduler::Get()->Sleep(1);
         continue;
       }
+      state = HOST_CLOCK_SYNCING;
+      clockLock.Release();
 
-      if (CTimer::Get()->SetTime(timestamp, FALSE)) {
-        CLogger::Get()->Write("ntp", LogNotice,
-                              "System time set from NTP: %u UTC", timestamp);
-      } else {
-        CLogger::Get()->Write("ntp", LogWarning,
-                              "Cannot set system time from NTP");
-      }
-      failures = 0;
-      CScheduler::Get()->Sleep(900);
+      bool success = false;
+      unsigned delay = Sync(success);
+      clockLock.Acquire();
+      timeSet = timeSet || success;
+      nextAttempt = CTimer::Get()->GetUptime() + delay;
+      state = HOST_CLOCK_IDLE;
+      clockLock.Release();
     }
-  }
-
-  // Seconds to wait after the FAILURES'th failure in a row: 15 s for the
-  // first 8 (two minutes), then 5 minutes.
-  static unsigned RetryDelay(unsigned failures) {
-    return failures <= 8 ? 15 : 300;
   }
 
 private:
+  unsigned Sync(bool &success) {
+    CIPAddress server;
+    CDNSClient dns(mNetwork);
+    if (!dns.Resolve("pool.ntp.org", &server)) {
+      CLogger::Get()->Write("ntp", LogWarning,
+                            "Cannot resolve NTP server: pool.ntp.org");
+      return RetryDelay();
+    }
+
+    CNTPClient client(mNetwork);
+    unsigned timestamp = client.GetTime(server);
+    if (timestamp == 0) {
+      CLogger::Get()->Write("ntp", LogWarning,
+                            "Cannot get time from NTP server: pool.ntp.org");
+      return RetryDelay();
+    }
+
+    mFailures = 0;
+    success = CTimer::Get()->SetTime(timestamp, FALSE);
+    if (success) {
+      CLogger::Get()->Write("ntp", LogNotice,
+                            "System time set from NTP: %u UTC", timestamp);
+    } else {
+      CLogger::Get()->Write("ntp", LogWarning,
+                            "Cannot set system time from NTP");
+    }
+    return 900;
+  }
+
+  // Seconds to wait after a failure: 15 s for the first 8 in a row (two
+  // minutes), then 5 minutes. The first lookup comes right after DHCP, when
+  // the network's DNS can still be slow to answer (a Pi 5 on Wi-Fi), and the
+  // clock then ran from the card's saved time for 5 minutes or more.
+  unsigned RetryDelay(void) { return ++mFailures <= 8 ? 15 : 300; }
+
   CNetSubSystem *mNetwork;
+  unsigned mFailures = 0;
 };
 
 }  // namespace
 
 void StartNetworkTimeSync(CNetSubSystem *network) {
+  clockLock.Acquire();
+  state = HOST_CLOCK_WAITING;
+  clockLock.Release();
   new NetworkTimeSyncTask(network);
+}
+
+host_clock_state host_clock_status(int *minute, unsigned *retry) {
+  clockLock.Acquire();
+  host_clock_state status = state;
+  int remaining = (int)(nextAttempt - CTimer::Get()->GetUptime());
+  *retry = status == HOST_CLOCK_IDLE && remaining > 0 ? remaining : 0;
+  *minute = timeSet ? (int)(CTimer::Get()->GetLocalTime() / 60 % 1440) : -1;
+  clockLock.Release();
+  return status;
+}
+
+void host_clock_sync(void) {
+  clockLock.Acquire();
+  if (state == HOST_CLOCK_IDLE) {
+    state = HOST_CLOCK_SYNCING;
+  }
+  clockLock.Release();
 }

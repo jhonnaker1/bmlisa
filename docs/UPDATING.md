@@ -52,6 +52,12 @@ git add third_party/musashi src/port docs/THIRD_PARTY.md
 git commit -m "Update Musashi to 4.x"
 ```
 
+## zlib
+
+zlib is a git submodule in `third_party/zlib`, at a release's commit. After
+moving it, compare `src/port/zlib.mk` (the files built) with its `Makefile.in`
+and run `tools/hostsim/run_tests.sh` and `tools/update/test/run_tests.py`.
+
 ## circle-stdlib (Circle and newlib)
 
 circle-stdlib is a submodule in `third_party/circle-stdlib`, pinned to the
@@ -64,6 +70,11 @@ to Circle before building:
   the emulator calls them from core 1, as BMC64 does
 - `circle_bolt_keyboard_patch.diff` adds Logitech Bolt keyboard support
   (from BMC64)
+- the others are fixes from the sibling projects and from Circle's develop
+  branch; `src/patches/README.md` says what each does. Those with a Circle
+  commit can go when Circle is updated past it
+
+and `newlib_*.diff` to circle-newlib, Circle's C library, in the same way.
 
 To update, move the submodule to a new circle-stdlib release, run
 `git submodule update --init --recursive`, then `./build_sdcard.sh`. If a

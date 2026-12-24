@@ -336,6 +336,10 @@ static uint8 pram_saved[PARAMETER_MEMORY_SIZE];
 
 void bmlisa_lisa_set_parameter_memory_file(const char *path)
 {
+	if (!bmlisa_lisa_save_parameter_memory())
+		printf("BMLisa: cannot save the parameter memory\n");
+	memset(&floppy_shared_tab[PARAMETER_MEMORY], 0, PARAMETER_MEMORY_SIZE);
+	memset(pram_saved, 0, sizeof pram_saved);
 	snprintf(pram_path, sizeof pram_path, "%s", path);
 }
 
@@ -371,6 +375,23 @@ int bmlisa_lisa_save_parameter_memory(void)
 	if (fclose(f) != 0)
 		return 0;
 	memcpy(pram_saved, now, sizeof pram_saved);
+	return 1;
+}
+
+int bmlisa_lisa_move_parameter_memory(const char *path)
+{
+	FILE *f;
+	int ok;
+	bmlisa_lisa_save_parameter_memory();
+	f = fopen(path, "wb");
+	if (f == NULL)
+		return 0;
+	ok = fwrite(&floppy_shared_tab[PARAMETER_MEMORY], 1, PARAMETER_MEMORY_SIZE, f)
+	     == PARAMETER_MEMORY_SIZE;
+	if (fclose(f) != 0 || !ok)
+		return 0;
+	memcpy(pram_saved, &floppy_shared_tab[PARAMETER_MEMORY], sizeof pram_saved);
+	snprintf(pram_path, sizeof pram_path, "%s", path);
 	return 1;
 }
 
@@ -665,6 +686,27 @@ void bmlisa_lisa_eject_floppy(int drive)
 		unclamp(idle_drive(drive));
 }
 
+/* As dc42_image_open() has it (12 bytes of tags a block, 800 or 1702 blocks),
+   which divided by the blocks of a file that has none. */
+int bmlisa_lisa_is_floppy_image(const char *path)
+{
+	unsigned char head[DC42_HEADER];
+	unsigned long data = 0, tags = 0;
+	long size = -1;
+	FILE *f = fopen(path, "rb");
+	if (f == NULL)
+		return 0;
+	if (fread(head, 1, sizeof head, f) == sizeof head) {
+		data = be32(head + 64);
+		tags = be32(head + 68);
+		if (fseek(f, 0, SEEK_END) == 0)
+			size = ftell(f);
+	}
+	fclose(f);
+	return (tags == 800 * 12 || tags == 1702 * 12) && data == tags / 12 * 512
+	       && size >= (long) (DC42_HEADER + data + tags);
+}
+
 int bmlisa_lisa_insert_floppy(const char *path, int drive)
 {
 	char name[512];
@@ -672,7 +714,8 @@ int bmlisa_lisa_insert_floppy(const char *path, int drive)
 	   out of its menu for the Lisa 2's I/O ROM). */
 	if (lisa_model != LISA_MODEL_1)
 		drive = 1;
-	if (drive < 0 || drive > 1)
+	/* Looked at first, so that the disk in the drive stays there if not. */
+	if (drive < 0 || drive > 1 || !bmlisa_lisa_is_floppy_image(path))
 		return 0;
 	snprintf(name, sizeof name, "%s", path);
 	unclamp(drive);

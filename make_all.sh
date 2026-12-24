@@ -37,8 +37,8 @@
 #   pi5            kernel_2712.img: Pi 5, Pi 500 and Pi 500+, 64-bit (see
 #                  docs/PI5.md)
 #
-# --skip-patches leaves Circle as it is instead of resetting it and applying
-# src/patches/ again.
+# --skip-patches leaves Circle and circle-newlib as they are instead of
+# resetting them and applying src/patches/ again.
 # Run clean_all.sh first for a completely fresh build, and before building
 # for a different board: the libraries are built for one board at a time.
 #
@@ -125,6 +125,18 @@ do
     fi
 done
 
+# Record any newly published release in the updater's history, so it is
+# committed before the next release is built (see
+# tools/update/GEN_UPDATE_MANIFEST.md). Skipped on GitHub's builds, which
+# must use exactly the committed history. Without a network the build goes
+# on.
+if [ -z "${GITHUB_ACTIONS:-}" ] &&
+   [ "$(python3 "$SRC_DIR/tools/update/updater_cfg.py" kernel)" = "yes" ] &&
+   ! python3 "$SRC_DIR/tools/update/gen_update_manifest.py" sync
+then
+    echo "WARNING: the updater's release history could not be brought up to date (no network?)." >&2
+fi
+
 # newlib and the addons would keep objects built for the other board.
 # (circle-stdlib's configure writes the board into Circle's Config.mk.)
 BUILT_FOR=$(sed -n 's/^RASPPI = //p' "$CIRCLE_HOME/Config.mk" 2>/dev/null || true)
@@ -155,10 +167,11 @@ then
     nproc() { sysctl -n hw.ncpu; }
 fi
 
-if [ ! -f "$CIRCLE_HOME/Rules.mk" ] || [ ! -f "$SRC_DIR/third_party/musashi/m68k_in.c" ]
+if [ ! -f "$CIRCLE_HOME/Rules.mk" ] || [ ! -f "$SRC_DIR/third_party/musashi/m68k_in.c" ] ||
+   [ ! -f "$SRC_DIR/third_party/zlib/zlib.h" ]
 then
     echo "Fetching submodules..."
-    git -C "$SRC_DIR" submodule update --init third_party/musashi third_party/circle-stdlib
+    git -C "$SRC_DIR" submodule update --init third_party/musashi third_party/zlib third_party/circle-stdlib
     git -C "$CIRCLE_STDLIB" submodule update --init libs/circle libs/circle-newlib
     git -C "$CIRCLE_HOME" submodule update --init addon/wlan/hostap
 fi
@@ -174,6 +187,15 @@ else
     git reset -q --hard HEAD
     git clean -q -fd
     for p in "$SRC_DIR"/src/patches/circle_*.diff
+    do
+        echo "  $(basename "$p")"
+        patch -s -p1 < "$p"
+    done
+    # circle-newlib, Circle's C library (its file functions on FatFs).
+    cd "$CIRCLE_STDLIB/libs/circle-newlib"
+    git reset -q --hard HEAD
+    git clean -q -fd
+    for p in "$SRC_DIR"/src/patches/newlib_*.diff
     do
         echo "  $(basename "$p")"
         patch -s -p1 < "$p"

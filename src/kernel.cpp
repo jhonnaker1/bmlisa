@@ -23,8 +23,10 @@
 
 #include "kernel.h"
 #include "logging.h"
+#include "av/layout.h"
 #include "network.h"
 #include "pi45/board.h"
+#include "update/update.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -242,6 +244,10 @@ bool CKernel::Initialize(void) {
   }
   CGlueStdioInit(mConsole);
   mLog.Flush();
+
+  // Finish an update that was interrupted (and reboot into it), and note
+  // whether /bmlisa-update.zip is waiting (src/update/).
+  update_boot_check();
 
   // Before USB, as BMC64 does: the Pi 3's Ethernet is a USB device and
   // joins the network stack once USB finds it.
@@ -952,12 +958,15 @@ void CKernel::VideoSetView(int x, int y, int w, int h, double aspect) {
   }
   mFrameBuffer.SetSrcRect(x, y, w, h);
   // Fill the display's height (times "scale"), with the width following
-  // the aspect ratio.
+  // the aspect ratio, and never wider than the display (src/av/layout.h):
+  // the size is given to the layer as it is.
   double scale = mOptions.GetDouble("scale", 1.0);
-  if (scale <= 0.1 || scale > 1.0) {
-    scale = 1.0;
-  }
-  mFrameBuffer.SetStretch(aspect, scale, 0, 0, 0, 0);
+  int display_w, display_h, fb_w, fb_h, src_w, src_h, dst_w, dst_h;
+  mFrameBuffer.GetDimensions(&display_w, &display_h, &fb_w, &fb_h, &src_w, &src_h,
+                             &dst_w, &dst_h);
+  PictureLayout layout = LayOutPicture((unsigned)display_w, (unsigned)display_h,
+                                       (unsigned)w, (unsigned)h, aspect, scale, false);
+  mFrameBuffer.SetStretch(aspect, 1.0, (int)layout.w, (int)layout.h, 1, 1);
   mFrameBuffer.Show();
 }
 

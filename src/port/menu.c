@@ -20,9 +20,9 @@
  * menu.c - the BMLisa menu.
  *
  * F12, a gamepad's Home button or Select+Start open it: the Lisa's disks,
- * its power button, speed and model, and BMLisa's settings (video,
- * network, power). Settings are saved in bmlisa.cfg and used again at the
- * next boot.
+ * its power button, speed and model, the profiles (profiles.c), and BMLisa's
+ * settings (video, network, power). Settings are saved in bmlisa.cfg and used
+ * again at the next boot.
  *
  * From BMApple2's menu.c.
  */
@@ -36,6 +36,7 @@
 #include "bmlisa.h"
 #include "lisa.h"
 #include "osd.h"
+#include "profiles.h"
 
 #ifndef BMLISA_VERSION
 #define BMLISA_VERSION "dev"
@@ -157,6 +158,26 @@ static int choose_hard_disk(void)
 		return FALSE;
 	}
 	return TRUE;
+}
+
+/* The floppy the Lisa starts with: the one that is in, or none. */
+static void choose_first_floppy(void)
+{
+	const char *in = bmlisa_floppy(0);
+	char text[OSD_COLS + 1];
+	const char *choices[] = {"None", text, NULL};
+	int i;
+	if (in == NULL) {
+		if (bmlisa_option("floppy", "")[0] == '\0') {
+			osd_message("Put the floppy in first: it can then be kept here.", TRUE);
+			return;
+		}
+		choices[1] = NULL;
+	} else
+		snprintf(text, sizeof text, "The one in: %s", base_name(in));
+	i = osd_choose("Floppy at Start", choices, 0);
+	if (i >= 0 && !bmlisa_option_save("floppy", i == 0 ? "" : in))
+		osd_message("Cannot save bmlisa.cfg", TRUE);
 }
 
 /* ---- Video -------------------------------------------------------------- */
@@ -463,9 +484,52 @@ static int scan_wifi(void)
 	return aps[chosen].secure && wifi_psk[0] == '\0' ? 2 : 1;
 }
 
+/* The network clock's line in the Network menu, for Sync Time Now (from
+   BMA800XL). */
+static char clock_text[40];
+static double next_clock_check;
+
+static int clock_changed(void)
+{
+	char text[sizeof clock_text];
+	enum host_clock_state state;
+	unsigned retry;
+	int minute;
+	if (host_time() < next_clock_check)
+		return FALSE;
+	next_clock_check = host_time() + 0.5;
+	state = host_clock_status(&minute, &retry);
+	if (minute >= 0)
+		snprintf(text, sizeof text, "%02d:%02d%s", minute / 60, minute % 60,
+		         state == HOST_CLOCK_SYNCING ? " (syncing...)" : "");
+	else if (state == HOST_CLOCK_SYNCING)
+		strcpy(text, "Syncing...");
+	else if (state == HOST_CLOCK_IDLE && retry > 0)
+		snprintf(text, sizeof text, "Not set (retry in %u min)", (retry + 59) / 60);
+	else
+		strcpy(text, "Not set");
+	if (strcmp(text, clock_text) == 0)
+		return FALSE;
+	strcpy(clock_text, text);
+	return TRUE;
+}
+
+static void sync_clock(void)
+{
+	unsigned retry;
+	int minute;
+	switch (host_clock_status(&minute, &retry)) {
+	case HOST_CLOCK_IDLE: host_clock_sync(); break;
+	case HOST_CLOCK_OFF: osd_message("Networking is off.", TRUE); break;
+	case HOST_CLOCK_WAITING: osd_message("Waiting for the network.", TRUE); break;
+	case HOST_CLOCK_SYNCING: break;   /* the menu says so */
+	}
+}
+
 static void network_menu(void)
 {
-	enum { N_DEVICE, N_SCAN, N_SSID, N_PASSWORD, N_COUNTRY, N_WEBUI, N_PIN, N_TIMEZONE, N_REBOOT };
+	enum { N_DEVICE, N_SCAN, N_SSID, N_PASSWORD, N_COUNTRY, N_WEBUI, N_PIN, N_TIMEZONE,
+	       N_SYNC, N_REBOOT };
 	static const char *const devices[] = {"off", "ethernet", "wifi", NULL};
 	static const char *const device_names[] = {"Off", "Ethernet", "Wi-Fi", NULL};
 	int sel = 2;
@@ -492,11 +556,16 @@ static void network_menu(void)
 				{"Web UI", NULL, check(setting_on("webui", TRUE)), N_WEBUI},
 				{"Web UI PIN", pin[0] ? pin : "(none)", OSD_ITEM_SUBMENU, N_PIN},
 				{"Time Zone", tz, OSD_ITEM_SUBMENU, N_TIMEZONE},
+				{"Sync Time Now", clock_text, 0, N_SYNC},
 				{"", NULL, OSD_ITEM_LABEL, -1},
 				{"Changes apply after a reboot.", NULL, OSD_ITEM_LABEL, -1},
 				{"Reboot Now", NULL, 0, N_REBOOT},
 			};
+			next_clock_check = 0.0;
+			clock_changed();
+			osd_menu_watch(clock_changed);
 			chosen = osd_menu("Network", items, sizeof(items) / sizeof(items[0]), &sel);
+			osd_menu_watch(NULL);
 		}
 		switch (chosen) {
 		case N_DEVICE:
@@ -557,6 +626,9 @@ static void network_menu(void)
 			}
 			break;
 		}
+		case N_SYNC:
+			sync_clock();
+			break;
 		case N_REBOOT:
 			power(0);
 			return;
@@ -570,7 +642,7 @@ static void network_menu(void)
 
 static void about(void)
 {
-	char text[640], status[64];
+	char text[720], status[64];
 	int w, h;
 	host_display_size(&w, &h);
 	host_network_status(status, sizeof(status));
@@ -582,12 +654,13 @@ static void about(void)
 	         "by Gilles Fetis (BSD licence).\n"
 	         "Based on BMApple2, BMCoco,\n"
 	         "BMA800XL and BMC64.\n\n"
+	         "Profile: %s\n"
 	         "Machine: %s\n"
 	         "Hard disk: %s\n"
 	         "Display: %dx%d %.2f Hz\n"
 	         "Frames: %.2f Hz, %s\n"
 	         "Network: %s",
-	         bmlisa_machine_name(bmlisa_machine()),
+	         bmlisa_profile_running()->name, bmlisa_machine_name(bmlisa_machine()),
 	         bmlisa_hard_disk()[0] ? base_name(bmlisa_hard_disk()) : "(none)",
 	         w, h, bmlisa_refresh_rate(), LISA_FRAME_RATE,
 	         bmlisa_vsync_locked() ? "locked to display" : "timer paced", status);
@@ -624,12 +697,119 @@ static void machine_menu(void)
 	bmlisa_set_machine(m);
 }
 
+/* ---- Profiles ------------------------------------------------------------------ */
+
+/* Chooses a profile: with OTHERS, not Main nor the one running (those can't
+   be deleted). Returns FALSE for none. */
+static int choose_profile(const char *title, int others, struct bmlisa_profile *chosen)
+{
+	static struct bmlisa_profile list[PROFILES_MAX];
+	struct osd_item items[PROFILES_MAX];
+	const char *running = bmlisa_profile_running()->id;
+	int n_all = bmlisa_profiles_list(list), n = 0, sel = 0, i;
+	for (i = 0; i < n_all; i++) {
+		int is_running = strcmp(list[i].id, running) == 0;
+		if (others && (is_running || strcmp(list[i].id, PROFILE_MAIN) == 0))
+			continue;
+		if (is_running)
+			sel = n;
+		items[n++] = (struct osd_item) {list[i].name, is_running ? "running" : NULL, 0, i};
+	}
+	i = osd_menu(title, items, n, &sel);
+	if (i < 0)
+		return FALSE;
+	*chosen = list[i];
+	return TRUE;
+}
+
+/* TRUE if the Lisa starts as another profile. */
+static int profiles_menu(void)
+{
+	enum { P_SWITCH, P_NEW, P_DISKS, P_FLOPPY, P_RENAME, P_DELETE };
+	int sel = 0;
+	for (;;) {
+		static struct bmlisa_profile list[PROFILES_MAX];
+		const struct bmlisa_profile *running = bmlisa_profile_running();
+		int is_main = strcmp(running->id, PROFILE_MAIN) == 0;
+		int can_delete = bmlisa_profiles_list(list) > (is_main ? 1 : 2);
+		const char *floppy = bmlisa_option("floppy", "");
+		struct osd_item items[] = {
+			{"Switch to", running->name, OSD_ITEM_SUBMENU, P_SWITCH},
+			{"New from the Lisa as It Is", NULL, OSD_ITEM_SUBMENU, P_NEW},
+			{"New for Each Hard Disk", NULL, 0, P_DISKS},
+			{"Floppy at Start", floppy[0] ? base_name(floppy) : "(none)", OSD_ITEM_SUBMENU, P_FLOPPY},
+			{"Rename This Profile", NULL, is_main ? OSD_ITEM_LABEL : OSD_ITEM_SUBMENU, P_RENAME},
+			{"Delete a Profile", NULL, can_delete ? OSD_ITEM_SUBMENU : OSD_ITEM_LABEL, P_DELETE},
+			{"", NULL, OSD_ITEM_LABEL, -1},
+			{"Each is a Lisa with its own model,", NULL, OSD_ITEM_LABEL, -1},
+			{"hard disk, floppy at start, monitor", NULL, OSD_ITEM_LABEL, -1},
+			{"and parameter memory. The rest is the", NULL, OSD_ITEM_LABEL, -1},
+			{"same in all.", NULL, OSD_ITEM_LABEL, -1},
+		};
+		struct bmlisa_profile p;
+		char name[PROFILE_NAME_MAX + 1], text[200], why[200];
+		int ok = TRUE, reboot;
+		switch (osd_menu("Profiles", items, sizeof items / sizeof items[0], &sel)) {
+		case P_SWITCH:
+			if (!choose_profile("Switch to", FALSE, &p) || strcmp(p.id, running->id) == 0)
+				break;
+			snprintf(text, sizeof text, "Start the Lisa as %s? Shut the Lisa down first, or "
+			         "what isn't saved is lost.", p.name);
+			if (!osd_confirm("Switch Profile", text))
+				break;
+			ok = bmlisa_profile_switch(p.id, &reboot, why, sizeof why);
+			if (ok) {
+				if (reboot)
+					power(0);
+				return TRUE;
+			}
+			break;
+		case P_NEW:
+			name[0] = '\0';
+			if (osd_edit("Name of the New Profile", name, sizeof name, FALSE) && name[0]) {
+				ok = bmlisa_profile_create(name, why, sizeof why);
+				if (ok) {
+					snprintf(text, sizeof text, "The Lisa now runs as %s.", name);
+					osd_message(text, TRUE);
+				}
+			}
+			break;
+		case P_DISKS:
+			ok = bmlisa_profiles_for_hard_disks(why, sizeof why) >= 0;
+			if (ok)
+				osd_message(why, TRUE);
+			break;
+		case P_FLOPPY:
+			choose_first_floppy();
+			break;
+		case P_RENAME:
+			snprintf(name, sizeof name, "%s", running->name);
+			if (osd_edit("Profile Name", name, sizeof name, FALSE) && name[0])
+				ok = bmlisa_profile_rename(running->id, name, why, sizeof why);
+			break;
+		case P_DELETE:
+			if (!choose_profile("Delete a Profile", TRUE, &p))
+				break;
+			snprintf(text, sizeof text, "Delete %s? Its disk images are kept.", p.name);
+			if (osd_confirm("Delete Profile", text))
+				ok = bmlisa_profile_delete(p.id, why, sizeof why);
+			break;
+		default:
+			return FALSE;
+		}
+		if (!ok)
+			osd_message(why, TRUE);
+		if (osd_closing())
+			return FALSE;
+	}
+}
+
 /* ---- Main menu ---------------------------------------------------------------- */
 
 void bmlisa_menu(void)
 {
 	enum { M_FLOPPY, M_FLOPPY2, M_HARD_DISK, M_POWER_BUTTON, M_RESTART, M_NMI, M_FAST,
-	       M_MACHINE, M_VIDEO, M_NETWORK, M_ABOUT, M_REBOOT, M_OFF };
+	       M_MACHINE, M_PROFILES, M_VIDEO, M_NETWORK, M_ABOUT, M_REBOOT, M_OFF };
 	static int sel = 0;
 	char title[48];
 
@@ -650,6 +830,7 @@ void bmlisa_menu(void)
 			{"Interrupt (NMI)", NULL, 0, M_NMI},
 			{"Fast", NULL, check(bmlisa_fast()), M_FAST},
 			{"Machine", bmlisa_machine_name(bmlisa_machine()), OSD_ITEM_SUBMENU, M_MACHINE},
+			{"Profiles", bmlisa_profile_running()->name, OSD_ITEM_SUBMENU, M_PROFILES},
 			{"", NULL, OSD_ITEM_LABEL, -1},
 			{"Video", NULL, OSD_ITEM_SUBMENU, M_VIDEO},
 			{"Network", NULL, OSD_ITEM_SUBMENU, M_NETWORK},
@@ -681,6 +862,7 @@ void bmlisa_menu(void)
 		case M_NMI: bmlisa_lisa_nmi(); leave = TRUE; break;
 		case M_FAST: bmlisa_set_fast(!bmlisa_fast()); break;
 		case M_MACHINE: machine_menu(); break;
+		case M_PROFILES: leave = profiles_menu(); break;
 		case M_VIDEO: video_menu(); break;
 		case M_NETWORK: network_menu(); break;
 		case M_ABOUT: about(); break;
@@ -696,7 +878,7 @@ void bmlisa_menu(void)
 			leave = TRUE;
 			break;
 		}
-		if (leave || osd_closing())
+		if (leave || osd_closing() || bmlisa_pending_requests())
 			break;
 	}
 	if (reboot_needed && !osd_closing())

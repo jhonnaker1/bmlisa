@@ -15,7 +15,8 @@ disk, .dc42, can be disks/profile.dc42 instead), or let BMLisa make a
 blank one and install from floppies. Floppies are Disk Copy 4.2
 images (.dc42, .image): insert one from the F12 menu.
 
-  F12           BMLisa's menu: floppy, hard disk, restart, speed, video
+  F12           BMLisa's menu: floppy, hard disk, profiles, restart
+  Shift+F12     Saves the screen in screencaptures
   F10           The Lisa's power button: shut down before switching off
   Windows/Cmd   Apple            Ctrl     Apple too
   Alt           Option           Menu     Enter
@@ -26,8 +27,14 @@ pf(0,0)xenix (again if the first key is lost).
 
 Networking: choose Ethernet or Wi-Fi under Network in the menu (or add
 network=ethernet or network=wifi to cmdline.txt), then open the address
-shown on screen in a browser to manage the files on this card and use
-disk images.
+shown on screen in a browser to manage the files on this card, put disks
+in the drives and switch profiles.
+
+Profiles (F12, Profiles) are Lisas of their own, each with its hard disk
+and settings: one for the Lisa Office System, one for Xenix, and so on.
+
+To update BMLisa, copy a new release's zip here as bmlisa-update.zip and
+start BMLisa, or use the web UI's Update page.
 
 Licences: BMLisa is under the GPL version 3 (LICENSE.txt); the licenses
 folder has the notices for other projects' code it includes, and the

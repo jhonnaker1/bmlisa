@@ -180,6 +180,14 @@ struct host_wifi_ap {
    (up to MAX), or -1 if Wi-Fi isn't running (it starts only when it is the
    selected network). */
 int host_wifi_scan(struct host_wifi_ap *aps, int max);
+/* The network clock (src/network_time_sync.cpp). */
+enum host_clock_state {
+	HOST_CLOCK_OFF, HOST_CLOCK_WAITING, HOST_CLOCK_SYNCING, HOST_CLOCK_IDLE
+};
+/* Local minute of day (-1 until set) and seconds until the next attempt. */
+enum host_clock_state host_clock_status(int *minute, unsigned *retry);
+/* Asks for the time now, unless that is already happening. */
+void host_clock_sync(void);
 /* "Raspberry Pi 3 Model B+" */
 const char *host_model_name(void);
 /* The display's size in pixels. */

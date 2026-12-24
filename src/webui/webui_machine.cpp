@@ -89,8 +89,12 @@ int WebUiMachineCapsJson(char *out, unsigned size) {
   }
   run[used] = '\0';
 
+  // The types for each kind of drive (src/port/media.c). Several can be
+  // either; the page goes by the file's size.
   int length = snprintf(out, size,
-                        "{\"settings\":\"%s\",\"run\":[%s]}",
+                        "{\"settings\":\"%s\",\"run\":[%s],\"disk\":{"
+                        "\"floppy\":[\"dc42\",\"image\",\"img\",\"dsk\",\"dc\"],"
+                        "\"hard\":[\"raw\",\"dc42\",\"image\",\"img\",\"dsk\"]}}",
                         kMachine.settings, run);
   if (length < 0 || (unsigned) length >= size) return -1;
   return length;

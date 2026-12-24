@@ -27,7 +27,7 @@
 import * as api from "./api.js";
 
 // Nothing is offered until the device has answered.
-let current = { name: "", settings: "", run: new Set() };
+let current = { name: "", settings: "", run: new Set(), disk: {} };
 
 // Takes the machine from a /api/status answer.
 export function setMachine(status) {
@@ -36,6 +36,7 @@ export function setMachine(status) {
     name: (status && status.machine) || "",
     settings: caps.settings || "",
     run: new Set((caps.run || []).map((t) => String(t).toLowerCase())),
+    disk: caps.disk || {},
   };
 }
 
@@ -51,7 +52,7 @@ export async function loadMachine() {
 // Machine name, e.g. "Lisa 2".
 export const machineName = () => current.name;
 
-// The first part of the name, before any comma.
+// The part before any comma (the whole name, for the Lisa).
 export const machineShortName = () => current.name.split(",")[0] || "machine";
 
 // Name for display.
@@ -62,3 +63,13 @@ export const mainSettingsFile = () => current.settings;
 
 // Whether Autostart accepts files with this extension.
 export const canRun = (ext) => current.run.has(String(ext).toLowerCase());
+
+// Larger than any floppy image (800K), smaller than any ProFile's (5 MB).
+const HARD_DISK_BYTES = 4 * 1024 * 1024;
+
+// The kind of drive for a file with this extension and size: "floppy",
+// "hard", or undefined. A .dc42, say, can be either; the device looks inside.
+export function diskKind(ext, size) {
+  const kind = size > HARD_DISK_BYTES ? "hard" : "floppy";
+  return (current.disk[kind] || []).includes(String(ext).toLowerCase()) ? kind : undefined;
+}

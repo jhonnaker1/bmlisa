@@ -64,7 +64,7 @@ The display is set to 720p at 60 Hz. If you get no picture, see
 
 ## Networking (optional)
 
-To manage the card's files from a browser, and use disk images from it,
+To manage the card's files from a browser, and put disks in the drives from it,
 turn on Ethernet or Wi-Fi under *Network* in the F12 menu, then reboot; the
 web UI's address is shown at the bottom of the screen. For Wi-Fi, *Scan
 for Wi-Fi Networks* lists the networks in range and asks for the password.
@@ -72,10 +72,16 @@ See [Networking and the web UI](USER_GUIDE.md#networking-and-the-web-ui).
 
 ## Upgrading
 
-Copy the new release's files over the old ones, except for files you have
-changed: `config.txt` and `cmdline.txt` if you edited them. Your settings
-(`bmlisa.cfg`, `wpa_supplicant.conf`), ROMs and disk images are not in the
-release zip and stay as they are.
+A BMLisa with the updater (0.3.0 or later) installs a release zip itself,
+from the web UI's Update page or copied to the card as `bmlisa-update.zip`.
+It asks before it replaces anything, keeps the files you changed and backs
+up the rest: see [UPDATER.md](UPDATER.md).
+
+By hand, or from an earlier version: copy the new release's files over the
+old ones, except for files you have changed: `config.txt` and `cmdline.txt`
+if you edited them. Your settings (`bmlisa.cfg`, `bmlisa.pram`,
+`wpa_supplicant.conf`), profiles, ROMs and disk images are not in the release
+zip and stay as they are.
 
 With networking on, a new kernel (`kernel_2712.img` for a Pi 5, 500 or
 500+, `kernel8-rpi4.img` for a Pi 4 or 400, `kernel8-32.img` for a Pi 3 or

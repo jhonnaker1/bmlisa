@@ -85,8 +85,12 @@ void unclamp(int drive) {
     else
         disk=&diskb;
 
-     if (disk->init!=0) 
+     if (disk->init!=0) {
           dc42_image_close(disk);
+          free(disk->sectors); /* BMLisa: they were never freed */
+          free(disk->tags);
+          free(disk->filename);
+     }
      disk->init=0;
      disk->inserted=0;
 }
@@ -105,6 +109,18 @@ int check_inserted(int drive) {
     return 0;   
 }
 
+/* BMLisa: COUNT blocks from BLOCK to the image as they are written, as the Pi
+   can be switched off at any time (IDLE wrote the disk when it was ejected,
+   which still writes its checksums). */
+static void bmlisa_write_blocks(FloppyType *disk,int block,int count) {
+    long data=84+(long)block*disk->sectorsize;
+    long tags=84+(long)disk->numblocks*disk->sectorsize+(long)block*disk->tagsize;
+    if (fseek(disk->fhandle,data,SEEK_SET)==0)
+        fwrite(&disk->sectors[block*disk->sectorsize],disk->sectorsize,count,disk->fhandle);
+    if (fseek(disk->fhandle,tags,SEEK_SET)==0)
+        fwrite(&disk->tags[block*disk->tagsize],disk->tagsize,count,disk->fhandle);
+}
+
 int format_floppy(int drive) {
     FloppyType *disk;
     if (drive==0) disk=&diska;
@@ -118,6 +134,7 @@ int format_floppy(int drive) {
     
     memset(disk->sectors,0,disk->sectorsize*disk->numblocks);
     memset(disk->tags,0,disk->tagsize*disk->numblocks);
+    bmlisa_write_blocks(disk,0,disk->numblocks);
     return 0;
 }
 
@@ -203,6 +220,7 @@ int write_sector(int drive,int track,int sector,int side,unsigned char *data,uns
     
     memcpy(&(disk->sectors[bl*disk->sectorsize]),data,disk->sectorsize);
     memcpy(&(disk->tags[bl*disk->tagsize]),tags,disk->tagsize);
+    bmlisa_write_blocks(disk,bl,1);
     return 0;
 }
 

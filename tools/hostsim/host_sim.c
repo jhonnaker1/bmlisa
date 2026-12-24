@@ -41,6 +41,12 @@
  *   <frame> shot <file.ppm>        save the visible screen
  *   <frame> audio                  print audio statistics
  *   <frame> webui <reboot|coldstart>  a request from the web UI
+ *   <frame> job <name> [a] [| b]   one with an answer (webjob.h): media,
+ *                                  profiles, insert, eject, switch, create,
+ *                                  rename, delete, disks
+ *   <frame> job-result [timeout]   prints its answer
+ *   <frame> capture                the web UI's Take Screen Capture
+ *   <frame> capture-result [timeout]  prints its answer
  *   <frame> run <path>             the web UI starts a file
  *   <frame> quit                   end the test
  *
@@ -72,6 +78,8 @@
 
 #include "../../src/host.h"
 #include "live.h"
+#include "../../src/port/screen_capture.h"
+#include "../../src/port/webjob.h"
 
 /* src/port/fswrap.c is built in, with its __real_ calls going straight to
    the C library (the PC has no --wrap; IDLE's and the menu's calls don't
@@ -142,6 +150,23 @@ int host_option_set(const char *name, const char *value)
 	}
 	snprintf(set_value[i], sizeof(set_value[0]), "%s", value);
 	return 1;
+}
+
+static void load_settings(void)
+{
+	char line[128], *eq;
+	FILE *f = fopen("bmlisa.cfg", "r");
+	if (f == NULL)
+		return;
+	while (fgets(line, sizeof line, f) != NULL) {
+		line[strcspn(line, "\r\n")] = '\0';
+		eq = strchr(line, '=');
+		if (line[0] == '#' || eq == NULL)
+			continue;
+		*eq = '\0';
+		host_option_set(line, eq + 1);
+	}
+	fclose(f);
 }
 
 int host_options_save(void)
@@ -613,6 +638,37 @@ static void run_script(void)
 				bmlisa_request_power(0);
 			else if (strstr(line + n, "coldstart"))
 				bmlisa_request_coldstart();
+		} else if (strcmp(cmd, "job") == 0) {
+			/* job NAME [A] [| B]: a web UI request, and its answer later */
+			static const char *const names[] = {
+				"media", "profiles", "insert", "eject", "switch", "create", "rename",
+				"delete", "disks"
+			};
+			enum { NAMES = sizeof names / sizeof names[0] };
+			char job_name[16] = "", a[600] = "", b[600] = "";
+			int j;
+			sscanf(line + n, " %15s %599[^|\n]|%599[^\n]", job_name, a, b);
+			while (a[0] && a[strlen(a) - 1] == ' ')
+				a[strlen(a) - 1] = '\0';
+			for (j = 0; j < NAMES && strcmp(names[j], job_name) != 0; j++)
+				;
+			fprintf(stderr, "[sim] job %s: %s\n", job_name,
+			        j < NAMES && bmlisa_job_request(j, a, b + strspn(b, " ")) ? "queued" : "busy");
+		} else if (strcmp(cmd, "job-result") == 0) {
+			const char *text = "";
+			int status = bmlisa_job_result(&text, strstr(line + n, "timeout") != NULL);
+			fprintf(stderr, "[sim] job result: %d %s\n", status, text);
+			if (status > 0 && status != 504)
+				bmlisa_job_release();
+		} else if (strcmp(cmd, "capture") == 0) {
+			/* The web UI's Take Screen Capture, and its answer later. */
+			fprintf(stderr, "[sim] capture: %s\n",
+			        bmlisa_request_screen_capture() ? "queued" : "busy");
+		} else if (strcmp(cmd, "capture-result") == 0) {
+			static const char *const results[] = {"pending", "saved", "failed", "timed out"};
+			char name[BMLISA_CAPTURE_FILENAME_MAX] = "";
+			int r = bmlisa_screen_capture_result(name, strstr(line + n, "timeout") != NULL);
+			fprintf(stderr, "[sim] capture result: %s %s\n", results[r], name);
 		} else if (strcmp(cmd, "audio") == 0) {
 			fprintf(stderr, "[sim] frame %ld: audio written %ld frames in %ld writes, "
 			        "queue before write min %.0f, after write max %.0f, underruns %ld, "
@@ -853,6 +909,34 @@ int host_display_resolution_choice(void)
 	return 0;
 }
 
+/* The network clock, from BMA800XL's simulator: with BMLISA_IP, the first
+   attempt has failed; Sync Time Now takes a second and sets 21:42. */
+static double clock_requested = -1, clock_set = -1;
+
+enum host_clock_state host_clock_status(int *minute, unsigned *retry)
+{
+	double t = host_time();
+	*minute = -1;
+	*retry = 0;
+	if (getenv("BMLISA_IP") == NULL)
+		return HOST_CLOCK_OFF;
+	if (clock_requested >= 0 && t >= clock_requested + 1 && clock_set < 0)
+		clock_set = clock_requested + 1;
+	if (clock_set >= 0)
+		*minute = (21 * 60 + 42 + (unsigned) (t - clock_set) / 60) % 1440;
+	if (clock_requested < 0)
+		*retry = 300;
+	else if (t < clock_requested + 1)
+		return HOST_CLOCK_SYNCING;
+	return HOST_CLOCK_IDLE;
+}
+
+void host_clock_sync(void)
+{
+	clock_requested = host_time();
+	fprintf(stderr, "[sim] clock sync asked for\n");
+}
+
 void host_log(const char *message)
 {
 	fprintf(stderr, "[log] %s\n", message);
@@ -898,6 +982,8 @@ const uint16_t *sim_screen(int *w, int *h, int *pitch)
 	return fb ? fb + view_y * fb_pitch + view_x : NULL;
 }
 
+extern void update_boot_check(void);   /* src/update/update.h */
+
 int main(void)
 {
 	const char *r = getenv("BMLISA_LIVE");
@@ -915,6 +1001,8 @@ int main(void)
 	r = getenv("BMLISA_REFRESH_LATER");
 	if (r)
 		refresh_later = atof(r);
+	load_settings();
+	update_boot_check();
 	bmlisa_main();
 	return 0;
 }

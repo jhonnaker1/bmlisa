@@ -41,11 +41,18 @@ enum {
 /* platform.c */
 void bmlisa_main(void);
 const char *bmlisa_sd_root(void);
+/* NAME in the card's DIR folder ("" for the root). */
+void bmlisa_card_path(char *path, size_t size, const char *dir, const char *name);
 /* The emulator's frame buffer, for the on-screen display. */
 uint16_t *bmlisa_framebuffer(int *pitch_px);
 /* Shows the on-screen display's 640x460 area (TRUE) or the Lisa's screen
    (FALSE). */
 void bmlisa_osd_view(int on);
+/* The updater (src/update/) shows its screen, 640x480, in the frame buffer
+   (TRUE), or is done. */
+void bmlisa_updating(int on);
+/* The Lisa's screen for a capture (lisa.h), or NULL while it is off. */
+const uint8_t *bmlisa_capture_screen(void);
 /* Called while a menu waits: keeps the files written out and runs network
    requests. */
 void bmlisa_idle(void);
@@ -60,12 +67,17 @@ enum { BMLISA_LISA2, BMLISA_LISA1, BMLISA_MACHINES };
 int bmlisa_machine(void);
 const char *bmlisa_machine_name(int machine);
 int bmlisa_machine_available(int machine);
+/* Its name in the settings (machine=), and the model such a setting gives,
+   by the ROMs there are (-1 for none). */
+const char *bmlisa_machine_key(int machine);
+int bmlisa_choose_machine(const char *setting);
 void bmlisa_set_machine(int machine);
 /* The screen's colours: white, green or amber on black (kept in
    bmlisa.cfg). */
 enum { BMLISA_MONITORS = 3 };
 int bmlisa_monitor(void);
 const char *bmlisa_monitor_name(int monitor);
+unsigned bmlisa_monitor_colour(void);     /* 0xRRGGBB */
 void bmlisa_set_monitor(int monitor);
 /* Speed: the Lisa's own 5 MHz, or as fast as the Pi can. */
 int bmlisa_fast(void);
@@ -74,6 +86,8 @@ void bmlisa_set_fast(int fast);
    in bmlisa.cfg). */
 const char *bmlisa_hard_disk(void);
 int bmlisa_set_hard_disk(const char *path);
+/* The hard disk image a setting (harddisk=) gives; "" for none. */
+void bmlisa_hard_disk_path(const char *setting, char *path, size_t size);
 /* No hard disk (the ProFile unplugged) until another is chosen; "" is then
    the hard disk's name. */
 void bmlisa_eject_hard_disk(void);
@@ -101,6 +115,9 @@ void bmlisa_eject_floppy(int drive);
 void bmlisa_request_power(int power_off);
 /* Boots the Lisa again, as switching it off and on does. */
 void bmlisa_restart(void);
+/* Starts the Lisa again with the running profile's disks and settings
+   (profiles.c), after changing to one of the same model. */
+void bmlisa_profile_changed(void);
 /* The Lisa's power button (nothing while it is off). */
 void bmlisa_power_button(void);
 /* Web UI requests waiting to be done; menus close for them. */

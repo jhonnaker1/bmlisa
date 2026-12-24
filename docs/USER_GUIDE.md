@@ -15,6 +15,10 @@ and can be switched off at any time (but see Switching off).
 | `bmlisa.cfg`     | Settings changed in BMLisa's menu (written by BMLisa)       |
 | `bmlisa.pram`    | The Lisa's parameter memory, its battery-backed settings (written by BMLisa) |
 | `roms/`          | The Lisa's ROMs: you supply them (see ROMs)                 |
+| `profiles/`      | Your profiles' settings (see Profiles)                      |
+| `screencaptures/` | Screen captures (made with the first one)                  |
+| `bmlisa-manifest.txt` | What each release's files are, for the updater (see [UPDATER.md](UPDATER.md)) |
+| `backup/`        | What the updater replaced                                   |
 | `disks/`         | `profile.raw` (or LisaEm's `profile.dc42`), the hard disk, and your floppy images |
 | `firmware/`      | Wi-Fi firmware                                              |
 
@@ -65,12 +69,14 @@ Sad Mac (0F0002); why isn't known yet.
 **Floppies** are Disk Copy 4.2 images (`.dc42`, `.image`, `.img`). A Lisa 2
 has one 3.5" drive, a Lisa 1 two Twiggy drives. Choose one with *Floppy* in
 the menu, or start BMLisa with one in the drive with `floppy=` in
-`cmdline.txt` (a path with no spaces in it). The Lisa ejects disks itself,
+`cmdline.txt` (a path with no spaces in it) or *Profiles*, *Floppy at Start*
+in the menu. What the Lisa writes to a floppy is in the image within a
+second. The Lisa ejects disks itself,
 from its software. With a disk in the drive, *Floppy* in the menu offers
 *Insert Another...* or *Eject*, which pulls it out as a paper clip in a
 real Lisa's drive does: let the Lisa eject it when you can.
 
-**USB sticks:** up to three FAT USB sticks can hold disk images too. While
+**USB sticks:** up to three USB sticks (FAT or exFAT) can hold disk images too. While
 one is plugged in, it shows as a folder `USB:` (`USB2:`, `USB3:`) in the
 card's top folder, in the menu's file browser and the web UI: choose a
 floppy or hard disk image in it as on the card. Pulling a stick out ejects
@@ -84,7 +90,8 @@ until another is chosen; the choice is kept (`harddisk=none`).
 
 From the web UI, clicking a disk image uses it: a hard disk image becomes
 the hard disk and the Lisa starts again from it; a floppy goes in the
-drive.
+drive. An image's *Actions* do the same with a chosen drive, asking first
+for the hard disk, and the Dashboard shows and ejects what is in each drive.
 
 What runs (tested in the PC simulator, see [SIMULATOR.md](SIMULATOR.md)):
 
@@ -119,7 +126,7 @@ preferences, and, under MacWorks, the Macintosh's (such as its
 double-click speed). BMLisa keeps it in
 `bmlisa.pram` in the root of the card, written as the Lisa changes it.
 Deleting the file gives the Lisa blank parameter memory, as a flat
-battery would.
+battery would. Each profile has its own.
 
 ## Switching off
 
@@ -133,6 +140,49 @@ every second, so the Pi can be switched off at any time; but like a real
 Lisa switched off without shutting down, the Lisa Office System then checks
 its disk at the next start, and Xenix asks to clean its file system. Use
 F10 first.
+
+## Profiles
+
+A profile is a Lisa of its own: its model, its hard disk, the floppy it
+starts with, its monitor's colour and its parameter memory. With one each for
+the Lisa Office System, the Workshop, Xenix and MacWorks, changing between
+them is one choice, and none disturbs another's startup device or
+preferences. The display, network and other settings are the same in all of
+them. BMLisa starts with one, **Main**, whose files are `bmlisa.cfg` and
+`bmlisa.pram` in the root of the card.
+
+*Profiles* in the menu has:
+
+- **Switch to**: the Lisa starts again as another profile, as if switched
+  off and on: shut it down first. If that one is another model, BMLisa
+  reboots. A profile whose hard disk isn't there can't be switched to.
+- **New from the Lisa as It Is**: a profile with the hard disk, floppy,
+  settings and parameter memory of the moment. The Lisa goes on running, as
+  the new one.
+- **New for Each Hard Disk**: one for every hard disk image in the `disks`
+  folder that no profile has yet, named after it (`profile.raw` and
+  `profile.dc42` with the file type, to tell them apart), with the present model, no
+  floppy and blank parameter memory.
+- **Floppy at Start**: the floppy that goes in the drive when the profile
+  starts: the one that is in now, or none. Xenix, for example, needs its
+  boot floppy.
+- **Rename This Profile** and **Delete a Profile**: Main can't be renamed or
+  deleted, nor the profile running deleted. Deleting one leaves its disk
+  images alone.
+
+The hard disk, model and monitor chosen in the menu are kept in the profile
+that is running. Each is a folder in `profiles`, with its own `bmlisa.cfg`
+and `bmlisa.pram`. BMLisa starts with the profile it last switched to; if
+its hard disk has gone, the Lisa starts without one, and the menu's *Hard
+Disk* or *Profiles* puts that right.
+
+## Screen captures
+
+**Shift+F12** saves the Lisa's screen as a PNG file in the card's
+`screencaptures` folder: `000001-lisa2.png`, `000002-lisa2.png` and so on. It
+is the Lisa's 720 x 364 pixels in the monitor's colour, without the menu,
+messages or the CRT effect, marked as 4:3 (some programs ignore that, and
+show it too flat). The web UI takes them too, and shows and downloads them.
 
 ## The menu
 
@@ -150,13 +200,14 @@ open.
 | Interrupt (NMI) | The Lisa's NMI key: Lisa software's debugger, where there is one |
 | Fast           | Runs the Lisa as fast as the Pi can, rather than at its own 5 MHz |
 | Machine        | Lisa 2 or Lisa 1, those there are ROMs for; BMLisa reboots into it |
+| Profiles       | Switch, make, rename and delete profiles, and the floppy at start (see Profiles) |
 | Video          | The monitor (white, green or amber on black), the screen size (smaller for a TV that cuts off the edges), the frame lock, the resolution (Pi 5), the CRT effect and its curvature, smooth scaling |
-| Network        | Ethernet or Wi-Fi, the web UI (see below) |
+| Network        | Ethernet or Wi-Fi, the web UI, the time zone and Sync Time Now (see below) |
 | About          | Versions, the machine, hard disk, display and network |
 | Reboot, Shut Down | Restart BMLisa, or halt the Pi. Shut Down also from a keyboard's power key when the menu is open: Fn+F10 on a Pi 400, which switches off; Fn+F10 starts it again |
 
-Settings changed in the menu are kept in `bmlisa.cfg` and used at the next
-boot.
+Settings changed in the menu are kept in `bmlisa.cfg` (the running profile's,
+for its model, hard disk, floppy and monitor) and used at the next boot.
 
 ## Keyboard and mouse
 
@@ -165,6 +216,7 @@ The Lisa's keyboard has no Control, Escape, function or arrow keys.
 | PC key                 | Lisa                                          |
 |------------------------|-----------------------------------------------|
 | F12                    | BMLisa's menu                                 |
+| Shift+F12              | Saves a screen capture                        |
 | F10, power key         | The Lisa's power button                       |
 | Windows (Command on a Mac keyboard), Ctrl | Apple (Command)            |
 | Left Alt, right Alt    | Left and right Option                         |
@@ -231,12 +283,20 @@ The web UI has:
   throttling warnings and free space on the card. Buttons to **Restart**
   the Lisa, **Reboot** BMLisa, **Shut Down** (the Pi halts; switch it off,
   then on again to restart; a Pi 400 switches itself off, and its power key
-  starts it again), and **Disable Web UI** until the next reboot.
+  starts it again), and **Disable Web UI** until the next reboot. **Disks**
+  shows what is in each drive, and ejects it; **Take Screen Capture** saves
+  the Lisa's screen.
 - **Files**: browse the SD card; upload (or drag and drop) files into a
   folder, download, rename, delete, and create folders. Clicking a disk
-  image **uses it** (see Disks). `cmdline.txt`, `config.txt`, `bmlisa.cfg`
+  image **uses it** (see Disks), and its **Actions** put it in a drive while
+  the Lisa runs (the menu closes, if it is open). `cmdline.txt`, `config.txt`, `bmlisa.cfg`
   and `wpa_supplicant.conf` can be **edited** in the browser; changes take
   effect after a reboot, and the previous version is kept as `.bak`.
+- **Screen Captures**: see, download and delete them.
+- **Profiles**: switch to one, make, rename and delete them, and edit their
+  settings.
+- **Update**: installs a BMLisa release zip that you downloaded (see
+  [UPDATER.md](UPDATER.md)).
 
 Uploads can't overwrite `cmdline.txt`, `config.txt` or `wpa_supplicant.conf`
 (edit them instead), or anything in `firmware`. Everything else, including
@@ -252,6 +312,8 @@ The web UI is open to anyone on your network. To protect it with a PIN, set
 The network also sets the Pi's clock, which the Lisa's clock starts from,
 and so files saved on the card get the right date and time. Set `timezone`
 to your offset from UTC in minutes, for example `timezone=600` for UTC+10.
+*Network*, *Sync Time Now* shows the clock's time, and sets it from the
+network again.
 
 ## Options
 

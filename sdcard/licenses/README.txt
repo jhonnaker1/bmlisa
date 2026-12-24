@@ -8,6 +8,8 @@ projects; this folder has their notices and licences:
   idle.txt        The IDLE emulator (BSD), but for its disassembler, from
                   the Castaway emulator (GPL version 2 or later).
   musashi.txt     The Musashi 68000 emulator (MIT).
+  zlib.txt        zlib, for screen captures and the updater (the zlib
+                  licence).
   crt-pi.txt      The crt-pi CRT shader by davej (GPL version 2 or later).
   Mesa-MIT.txt    Material from the Mesa 3D graphics library's Broadcom
                   V3D drivers, for the Raspberry Pi 4 and Pi 5 GPU (MIT).

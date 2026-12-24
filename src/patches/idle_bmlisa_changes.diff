@@ -37,7 +37,7 @@ index fa2882a..4f828b8 100644
  
  // helper function to format messages
 diff --git a/third_party/idle/disk/disk_image.c b/third_party/idle/disk/disk_image.c
-index 87cfab5..48a7465 100644
+index 87cfab5..e0a5628 100644
 --- a/third_party/idle/disk/disk_image.c
 +++ b/third_party/idle/disk/disk_image.c
 @@ -73,6 +73,11 @@ int get_sect_by_track_twiggy(int track)
@@ -51,6 +51,55 @@ index 87cfab5..48a7465 100644
 +
  void unclamp(int drive) {
      FloppyType *disk;
+ 
+@@ -80,8 +85,12 @@ void unclamp(int drive) {
+     else
+         disk=&diskb;
+ 
+-     if (disk->init!=0) 
++     if (disk->init!=0) {
+           dc42_image_close(disk);
++          free(disk->sectors); /* BMLisa: they were never freed */
++          free(disk->tags);
++          free(disk->filename);
++     }
+      disk->init=0;
+      disk->inserted=0;
+ }
+@@ -100,6 +109,18 @@ int check_inserted(int drive) {
+     return 0;   
+ }
+ 
++/* BMLisa: COUNT blocks from BLOCK to the image as they are written, as the Pi
++   can be switched off at any time (IDLE wrote the disk when it was ejected,
++   which still writes its checksums). */
++static void bmlisa_write_blocks(FloppyType *disk,int block,int count) {
++    long data=84+(long)block*disk->sectorsize;
++    long tags=84+(long)disk->numblocks*disk->sectorsize+(long)block*disk->tagsize;
++    if (fseek(disk->fhandle,data,SEEK_SET)==0)
++        fwrite(&disk->sectors[block*disk->sectorsize],disk->sectorsize,count,disk->fhandle);
++    if (fseek(disk->fhandle,tags,SEEK_SET)==0)
++        fwrite(&disk->tags[block*disk->tagsize],disk->tagsize,count,disk->fhandle);
++}
++
+ int format_floppy(int drive) {
+     FloppyType *disk;
+     if (drive==0) disk=&diska;
+@@ -113,6 +134,7 @@ int format_floppy(int drive) {
+     
+     memset(disk->sectors,0,disk->sectorsize*disk->numblocks);
+     memset(disk->tags,0,disk->tagsize*disk->numblocks);
++    bmlisa_write_blocks(disk,0,disk->numblocks);
+     return 0;
+ }
+ 
+@@ -198,6 +220,7 @@ int write_sector(int drive,int track,int sector,int side,unsigned char *data,uns
+     
+     memcpy(&(disk->sectors[bl*disk->sectorsize]),data,disk->sectorsize);
+     memcpy(&(disk->tags[bl*disk->tagsize]),tags,disk->tagsize);
++    bmlisa_write_blocks(disk,bl,1);
+     return 0;
+ }
  
 diff --git a/third_party/idle/io/via_hdd.c b/third_party/idle/io/via_hdd.c
 index 9fe403d..2554376 100644

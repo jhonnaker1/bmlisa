@@ -5,7 +5,8 @@
 | Document | What it covers |
 |---|---|
 | [INSTALLATION.md](INSTALLATION.md) | What you need, preparing the SD card, first start |
-| [USER_GUIDE.md](USER_GUIDE.md) | ROMs, disks, switching off, the menu, keyboard and mouse, display and timing, networking and the web UI, all `cmdline.txt` options, logging, troubleshooting |
+| [USER_GUIDE.md](USER_GUIDE.md) | ROMs, disks, switching off, profiles, screen captures, the menu, keyboard and mouse, display and timing, networking and the web UI, all `cmdline.txt` options, logging, troubleshooting |
+| [UPDATER.md](UPDATER.md) | The BMLisa Updater: installing a release from its zip, on the Pi |
 | [ROMS.txt](ROMS.txt) | The ROM files BMLisa looks for, and making them from MAME's |
 | [PI4.md](PI4.md) | The Raspberry Pi 4 B and Pi 400 |
 | [PI5.md](PI5.md) | The Raspberry Pi 5, Pi 500 and Pi 500+ |

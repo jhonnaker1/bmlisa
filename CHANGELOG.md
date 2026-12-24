@@ -1,5 +1,80 @@
 # Changelog
 
+## 0.3.0 – 2026-12-24
+
+- **Disks from the web UI**: a floppy or hard disk image's *Actions* put it
+  in the drive while the Lisa runs, and the Dashboard's *Disks* shows what
+  is in each and ejects it. A hard disk starts the Lisa again, so the page
+  asks first. An image that isn't one for that drive, or that is in another,
+  is refused with the reason (from BMNeXT, through BMAmiga and BMTRS80)
+- **Profiles** (F12, *Profiles*, and the web UI): more than one Lisa on the
+  card, for example one each for the Lisa Office System, the Workshop, Xenix
+  and MacWorks. Each has its own model, hard disk, floppy at start, monitor
+  colour and parameter memory. *New for Each Hard Disk* makes one for every
+  hard disk image in `disks`. Changing profile starts the Lisa again; only
+  another model reboots the Pi (from BMA800XL and BMC64)
+- **Screen captures**: Shift+F12, or the web UI's *Take Screen Capture*,
+  saves the Lisa's screen as a PNG in `screencaptures`; the web UI shows
+  them (from BMA800XL)
+- **The updater**: BMLisa installs a release zip itself, from the web UI's
+  *Update* page or copied to the card as `bmlisa-update.zip`. It asks first,
+  keeps the files you changed and backs up what it replaces (from BMC64,
+  through BMA800XL); see `docs/UPDATER.md`
+- **Sync Time Now** in the menu's *Network* shows the clock's time and sets it
+  from the network again (from BMA800XL)
+- The web UI looks like the Lisa Office System, not a green Apple II
+- What the Lisa writes to a floppy is on the card within a second. It was
+  only written when the floppy was ejected, so a reboot, a shutdown or
+  switching off lost it
+- A floppy image that isn't one no longer crashes BMLisa, or takes the disk
+  that is in the drive out, and an ejected floppy's memory is freed
+- Seeking back in a disk image over 1 MB no longer follows its clusters from
+  the start (FatFs's fast seek), which LisaEm's `.dc42` hard disks do for
+  nearly every block (from BMNeXT)
+- Paths over 71 characters were cut in `bmlisa.cfg`, so a disk image deep in
+  folders wasn't found at the next boot
+- The menu's questions are wrapped, not cut off at the edge of the screen
+- The fixes under 0.2.1, which wasn't released on its own
+- Tested on a Raspberry Pi 5: the Office System (raw and LisaEm disks), the
+  Workshop, MacWorks XL and Xenix from its boot floppy, profiles, a screen
+  capture and the network clock. Installing an update has only been tried in
+  the PC simulator
+
+## 0.2.1 – not released
+
+Fixes from BMAmiga, BMAtariST, BMDOS, BMMacintosh and BMTRS80, and from
+Circle's develop branch:
+
+- Switching the Lisa off with a LisaEm `.dc42` hard disk that was written to
+  takes less time: the whole image is read for its checksums, now in 64 KB
+  pieces, not 1 KB at a time (from BMAmiga)
+- What was read from the SD card or a USB stick is kept, up to 4 MB, so disk
+  blocks the Lisa reads again, and folders in the menu's file browser, don't
+  come from the card each time (from BMAmiga)
+- The log has a `card:` line for every 10 seconds in which the card was
+  used: the reads and writes, the time they took and the Lisa's lowest speed
+  (from BMAtariST)
+- The picture keeps its shape on displays narrower than 4:3, such as
+  1280x1024 monitors: with smooth scaling or the CRT effect, and on the Pi 3
+  and older, it was squashed to their width. On those Pis a smaller Screen
+  Size now narrows the picture as well as shortening it (from BMMacintosh)
+- Pi 4 and 5: three picture buffers instead of two, so a frame that is a
+  little late no longer waits for another refresh (from BMDOS and BMAtariST)
+- USB sticks can be exFAT, as those over 32 GB are sold (from BMDOS). The SD
+  card is still FAT32
+- Requests to the Pi's firmware from two cores can't mix up their answers,
+  such as the Pi 5's fan reading a wrong temperature (from BMDOS, and in
+  Circle since)
+- Pi Zero, 2 and 3: several keyboards and mice behind some USB hubs no
+  longer freeze USB (Circle)
+- Pi 4 and 5: unplugging a USB device at the wrong moment no longer stops
+  the Pi (Circle)
+- A USB device BMLisa has no use for keeps its address, so the next one
+  plugged in can't get the same (Circle)
+- Circle's timer can't lose a tick and stop for up to 72 minutes (Circle)
+- `bmlisa.cfg`'s first line says F12 is the menu; it said F10, the Lisa's
+  power button
+
 ## 0.2.0 – 2026-11-25
 
 - From BMA800XL 1.4.3 to 1.4.7, by way of BMApple2 0.4.5:

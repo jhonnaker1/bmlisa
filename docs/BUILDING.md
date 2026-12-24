@@ -56,8 +56,8 @@ and Pi 400, and `kernel_2712.img` for the Pi 5, Pi 500 and Pi 500+.
 `./build_sdcard.sh pi4 pi5` several. Copy the contents of that folder to the root of a FAT32
 formatted SD card.
 
-The PC tests (`tools/hostsim`, `tools/pi4kms` and `tools/pi4scaler`, below)
-run first, and the build stops if any of them fails; `--skip-tests` leaves
+The PC tests (`tools/hostsim`, `tools/pi4kms`, `tools/pi4scaler`,
+`tools/bigalloc`, `tools/cardcache` and `tools/update/test`, below) run first, and the build stops if any of them fails; `--skip-tests` leaves
 them out.
 
 While developing, `./build_sdcard.sh --skip-patches` keeps the third party
@@ -99,7 +99,8 @@ for how the Pi 4 and 5 builds differ.
 `src/port/`) for the PC, with a simulated display and input in place of the
 Raspberry Pi. It runs scripted tests: booting the Lisa, the menu, the
 mouse, the keyboard, shutting down with the power button and switching on
-again, floppies, web UI requests, and the operating systems.
+again, floppies, the web UI's requests, profiles, screen captures, the
+updater's screen, and the operating systems.
 
 ```
 tools/hostsim/run_tests.sh
@@ -145,11 +146,57 @@ tools/pi4scaler/run_tests.sh
 tools/pi4kms/run_tests.sh
 ```
 
+`tools/update/test/run_tests.py` builds the BMLisa Updater (`src/update/`)
+with the PC's C compiler (`cc`, or `HOST_CC`, with AddressSanitizer) and runs
+it on test cards: updates, downgrades, repairs, bad packages and a power cut
+at every step. With Node.js on the PATH it also tests the web UI's Update
+page. `--cache DIR` adds a test with two real releases (see the script).
+
+```
+python3 tools/update/test/run_tests.py
+```
+
 ## The web UI
 
 The web UI's pages are in `src/webui/assets/`. They are compiled into the
 kernel through `src/webui/webui_assets.c`, which the Makefile regenerates
-with `tools/gen_webui_assets.py` whenever an asset changes.
+with `tools/gen_webui_assets.py` whenever an asset changes. To see them on a
+PC, with a mock BMLisa behind them, run `tools/webui_dev_server.py`.
+
+## The BMLisa Updater
+
+The updater ([UPDATER.md](UPDATER.md)) is configured by `updater.cfg` in the
+top folder:
+
+| `updater` | What is built |
+| --- | --- |
+| `on` | The updater and the web UI's Update page. |
+| `kernel_only` | The updater only, with no Update page: an update is a release zip copied to the card as `bmlisa-update.zip`. |
+| `off` | No updater: `src/update/` is left out, `bmlisa-update.zip` is ignored, there is no Update page, the SD card gets no `bmlisa-manifest.txt`, and the updater's tests and release check are skipped. No `updater.cfg` is the same. |
+
+`repo` is the GitHub repository whose releases are official. The Update page
+lists and trusts its releases, and `make_all.sh` runs
+`tools/update/gen_update_manifest.py sync`, which adds newly published
+releases to `release/manifest_history.txt` and `release/release_digests.txt`;
+commit those. Leave `repo` empty to never contact GitHub. A fork with its own
+releases sets `repo` to its repository, empties `release/release_digests.txt`
+and runs `gen_update_manifest.py seed`.
+
+`build_sdcard.sh` writes `bmlisa-manifest.txt` (this version's files and
+every earlier release's) into `build/sdcard`, so release zips carry it. See
+[tools/update/GEN_UPDATE_MANIFEST.md](../tools/update/GEN_UPDATE_MANIFEST.md).
+
+To try an update before a release:
+
+```
+./build_test_update.sh [version]
+```
+
+turns `build/sdcard` into `build/bmlisa-update.zip`, labelled one version
+above `VERSION` (the same version is a repair, a lower one a downgrade). Put
+it in the top folder of a card running a build with the updater, by hand or
+with the web UI's Update page (which warns that it isn't an official
+release), and boot.
 
 ## Layout
 
@@ -175,6 +222,12 @@ with `tools/gen_webui_assets.py` whenever an asset changes.
 | `src/port/idle.mk`           | Which IDLE and Musashi sources are built   |
 | `src/port/keymap.c`          | USB HID usages to Lisa keyboard codes       |
 | `src/port/menu.c`, `osd.c`, `osd_font.h` | The menu and its on-screen display |
+| `src/port/media.c`           | The drives, for the web UI: what may go in which |
+| `src/port/profiles.c`        | Profiles: each one's settings and parameter memory, switching |
+| `src/port/webjob.c`          | The web UI's requests that need an answer (disks, profiles), done between frames |
+| `src/port/screen_capture.c`  | Screen captures (PNG) |
+| `src/port/zlib.mk`           | Which zlib sources are built |
+| `src/update/`                | The BMLisa Updater (from BMC64, through BMA800XL, BMAmiga and BMTRS80) |
 | `src/port/fswrap.c`          | `stat()` of the SD card's root, which FatFs can't do, and the USB sticks' folders (`/USB:/...`) in every file call (`--wrap` of the file calls) |
 | `src/port/usbsticks.c`       | The USB sticks' folders, and ejecting their disks when one is pulled out |
 | `src/port/bigalloc.c`        | Big blocks of memory used again once freed, which Circle's heap loses (`--wrap=malloc`, `free`, `calloc`, `realloc`); tested by `tools/bigalloc` |
@@ -182,6 +235,7 @@ with `tools/gen_webui_assets.py` whenever an asset changes.
 | `sdcard/`                    | Files for the SD card                       |
 | `third_party/idle`           | IDLE (its Subversion repository, less the files whose licences don't allow BMLisa) |
 | `third_party/musashi`        | Musashi, the 68000 (submodule)              |
+| `third_party/zlib`           | zlib (submodule)                            |
 | `third_party/circle-stdlib`  | Circle and newlib (submodule)               |
 | `src/av/`                    | Shared Pi 4/5 video, ARM scaling / CRT shader and sound |
 | `src/v3d/`                   | Shared Pi 4/5 GPU driver and CRT rendering  |
@@ -189,5 +243,10 @@ with `tools/gen_webui_assets.py` whenever an asset changes.
 | `src/kms/pi4/`               | Pi 4 direct display driver and PHY          |
 | `src/kms/pi5/`               | Pi 5 direct display driver and PHY          |
 | `tools/hostsim`              | PC test harness                             |
-| `tools/pi4scaler`            | PC test of shared Pi 4/5 ARM scaling and CRT rendering |
+| `tools/pi4scaler`            | PC test of shared Pi 4/5 ARM scaling and CRT rendering, and of where the picture goes (`src/av/layout.h`) |
+| `tools/cardcache`            | PC test of the SD card's cache (`circle_fatfs_sectorcache_patch.diff`) |
+| `tools/update`               | The updater's release tools and PC tests    |
+| `tools/webui_dev_server.py`  | The web UI on a PC, with a mock BMLisa      |
+| `updater.cfg`                | The updater's settings                      |
+| `release/`                   | The updater's history of every release's files |
 | `tools/pi4kms`               | PC test of Pi 4/5 display driver calculations |

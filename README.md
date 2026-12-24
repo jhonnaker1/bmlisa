@@ -16,16 +16,16 @@ which is based on [BMC64](https://github.com/randyrossi/bmc64) by Randy
 Rossi. The emulator is replaced by IDLE; the kernel, display, network and
 web UI come from those projects.
 
-**BMLisa is in development.** It runs in the PC simulator
-(`tools/hostsim`), and its Raspberry Pi kernels build, for the Pi Zero, 2,
-3, 4 and 5; they haven't been tried on a Pi yet. See
+**BMLisa is in development.** It has kernels for the Pi Zero, 2, 3, 4 and
+5; version 0.3.0 was tested on a Pi 5, the others only in the PC simulator
+(`tools/hostsim`). See
 [docs/INSTALLATION.md](docs/INSTALLATION.md) and the
 [User Guide](docs/USER_GUIDE.md).
 
 ## How it works
 
-IDLE's emulation (`third_party/idle`, from its Subversion repository,
-unmodified) is built without its SDL front end (`src/port/idle.mk`), on
+IDLE's emulation (`third_party/idle`, from its Subversion repository, with
+a few fixes) is built without its SDL front end (`src/port/idle.mk`), on
 [Musashi](https://github.com/kstenerud/Musashi) 4 (`third_party/musashi`)
 for its 68000: IDLE's own copy of Musashi, and its serial chip, aren't in
 BMLisa, as their licences don't allow it (`src/port/lisa_cpu.c` and
@@ -45,7 +45,11 @@ BMLisa, as their licences don't allow it (`src/port/lisa_cpu.c` and
   also be on a USB stick.
 - F12 opens BMLisa's menu: the floppy, the hard disk, the Lisa's power
   button (also F10), restarting, speed, the model (Lisa 2 or Lisa 1),
-  video, network.
+  profiles, video, network. Shift+F12 saves the screen.
+- Profiles are Lisas of their own, each with its hard disk, settings and
+  parameter memory: one for the Lisa Office System, one for Xenix, and so on.
+- The web UI manages the card's files, puts disks in the drives, takes screen
+  captures, switches profiles and installs updates.
 - When the Lisa's software switches it off, the screen goes dark until a
   key or a click switches it on again.
 
@@ -90,4 +94,4 @@ its floppy, log in as root and list its files.
 ## License
 
 GPL 3 (see LICENSE). IDLE is under a BSD licence and Musashi under the MIT
-licence; see [docs/THIRD_PARTY.md](docs/THIRD_PARTY.md).
+licence, zlib under its own; see [docs/THIRD_PARTY.md](docs/THIRD_PARTY.md).

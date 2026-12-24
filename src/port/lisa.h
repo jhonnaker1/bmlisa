@@ -37,8 +37,13 @@ void bmlisa_lisa_set_paths(const char *rom_dir, const char *hard_disk);
    device, the Lisa Office System's preferences, MacWorks's Mac parameter
    RAM with its double-click speed) is kept in the file at PATH: read when
    the Lisa starts, written by bmlisa_lisa_save_parameter_memory() when it
-   changed. Set before bmlisa_lisa_start(). */
+   changed. Set before bmlisa_lisa_start(), or later for another Lisa's (a
+   profile's): the old one's is written out, and the new file's is read when
+   the Lisa is started again (blank if there is no such file). */
 void bmlisa_lisa_set_parameter_memory_file(const char *path);
+/* Goes on with the parameter memory as it is, kept in the file at PATH from
+   now on. Returns 0 if it can't be written (the old file is kept). */
+int bmlisa_lisa_move_parameter_memory(const char *path);
 /* Writes the parameter memory out if it changed. Returns 0 if it can't. */
 int bmlisa_lisa_save_parameter_memory(void);
 
@@ -97,6 +102,9 @@ void bmlisa_lisa_nmi(void);
 /* The floppy drives: the Lisa 2 has one (DRIVE is then ignored), the
    Lisa 1 two, 0 (upper) and 1 (lower). */
 int bmlisa_lisa_floppy_drives(void);
+/* Whether PATH is a floppy image the Lisa's drives can take: Disk Copy 4.2,
+   400K (3.5") or 851K (Twiggy), with tags. */
+int bmlisa_lisa_is_floppy_image(const char *path);
 /* Puts a floppy image (Disk Copy 4.2) in DRIVE, taking out the one there
    (the Lisa ejects disks itself, but can't be told one was taken out).
    Returns 0 if it can't. */

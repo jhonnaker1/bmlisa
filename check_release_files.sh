@@ -88,6 +88,7 @@ REQUIRED_FILES=(
     "licenses/Mesa-MIT.txt"
     "licenses/newlib.txt"
     "licenses/libgloss.txt"
+    "licenses/zlib.txt"
     "licenses/GCC-Runtime.txt"
     "wpa_supplicant.conf.example"
 
@@ -118,6 +119,12 @@ REQUIRED_FILES=(
     "disks/README.txt"
     "roms/ROMS.txt"
 )
+
+# The updater's manifest when the updater is built in (updater.cfg).
+if [ "$(python3 "$SRC_DIR/tools/update/updater_cfg.py" kernel)" = "yes" ]
+then
+    REQUIRED_FILES+=("bmlisa-manifest.txt")
+fi
 
 RELEASE=0
 if [ "${1:-}" = "--release" ]
@@ -175,6 +182,17 @@ do
        ! cmp -s "$RELEASE_DIRECTORY/licenses/${notice%%:*}" "$SRC_DIR/${notice#*:}"
     then
         echo "licenses/${notice%%:*} differs from ${notice#*:}"
+        problems=1
+    fi
+done
+
+# The user's own settings and profiles never go in a release (the updater
+# would replace them).
+for user_file in bmlisa.cfg bmlisa.pram wpa_supplicant.conf profiles
+do
+    if [ -e "$RELEASE_DIRECTORY/$user_file" ]
+    then
+        echo "Must not be in a release: $user_file"
         problems=1
     fi
 done

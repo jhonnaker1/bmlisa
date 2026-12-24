@@ -221,12 +221,12 @@ fi
 
 # Wi-Fi settings keep the key (from BMApple2): wpa_supplicant.conf with a
 # key worked out from the password (64 hex digits, not in quotes), then one
-# with a password that has a " in it. Menu (F12), Network (eight down),
+# with a password that has a " in it. Menu (F12), Network (nine down),
 # Wi-Fi Country (four down), Return twice: the country is saved again, and
 # the key must be written back as it was.
 wifi_keys() {
     local f=120 k script=""
-    for k in 69 81 81 81 81 81 81 81 81 40 81 81 81 81 40 40; do
+    for k in 69 81 81 81 81 81 81 81 81 81 40 81 81 81 81 40 40; do
         script="$script$f key $k 1\n$((f + 1)) key $k 0\n"
         f=$((f + 10))
     done
@@ -320,6 +320,286 @@ card menu
 run menu 60 "" "300 key 69 1\n302 key 69 0\n340 shot menu.ppm\n360 key 41 1\n362 key 41 0\n400 shot after.ppm\n410 quit\n"
 has_colour menu menu 255 129 0 "the menu shows its selection bar"
 differ menu menu after
+
+# ---- Screen captures, web UI requests, profiles, the clock, the updater --------
+
+ROOT=$(cd "$HERE/../.." && pwd)
+F12=69 ENTER=40 ESC=41 DOWN=81 UP=82 PGDN=78
+# key USAGE FRAME: pressed for two frames (for the script)
+key() { printf '%d key %d 1\\n%d key %d 0\\n' "$2" "$1" $(($2 + 2)) "$1"; }
+# downs N FRAME: the down arrow N times, 5 frames apart
+downs() { local i; for ((i = 0; i < $1; i++)); do key $DOWN $(($2 + i * 5)); done; }
+# job FRAME JOB...: a web UI request, and its answer ten frames later
+job() { printf '%d job %s\\n%d job-result\\n' "$1" "$2" $(($1 + 10)); }
+# check_file NAME FILE REGEX MESSAGE: a file of out/NAME has a line with REGEX
+check_file() {
+    if grep -Eq "$3" "$OUT/$1/$2" 2>/dev/null; then
+        pass "$1: $4"
+    else
+        fail "$1" "$4 (see out/$1/$2)"
+    fi
+}
+# floppy FILE BYTE: a 400K Disk Copy 4.2 image full of BYTE
+floppy() {
+    python3 - "$1" "$2" <<'EOF'
+import struct, sys
+fill = bytes([int(sys.argv[2])])
+head = bytes([4]) + b'test'.ljust(63, b'\0') + struct.pack('>IIII', 409600, 9600, 0, 0) + b'\0\2\1\0'
+open(sys.argv[1], 'wb').write(head + fill * 409600 + fill * 9600)
+EOF
+}
+
+# Shift+F12 and the web UI's button: the PNG is the Lisa's screen.
+card capture
+mkdir -p "$OUT/capture/screencaptures"
+echo other > "$OUT/capture/screencaptures/000007-other.png"
+run capture 60 "monitor=green" "590 shot a.ppm\n600 key 225 1\n602 key $F12 1\n602 shot b.ppm\n603 shot c.ppm\n604 shot d.ppm\n604 key $F12 0\n606 key 225 0\n700 capture\n700 capture-result\n700 capture\n720 capture-result\n$(key $F12 730)750 shot menu.ppm\n751 capture\n760 capture-result\n$(key $ESC 770)800 quit\n"
+check_log capture "screencaptures/000008-lisa2\.png" "Shift+F12: numbered after the highest there"
+check_log capture "capture result: pending" "the web UI waits for the file"
+check_log capture "capture: busy" "one web UI request at a time"
+check_log capture "capture result: saved 000009-lisa2\.png" "the web UI gets the name"
+check_log capture "capture result: failed" "none while the menu is open"
+if [ "$(cat "$OUT/capture/screencaptures/000007-other.png")" = other ]; then
+    pass "capture: files there are left alone"
+else
+    fail capture "a file there was overwritten"
+fi
+# The simulator's screenshots have each line twice, in 5, 6 and 5 bits.
+if python3 - "$OUT/capture/screencaptures/000008-lisa2.png" "$OUT"/capture/[abcd].ppm <<'EOF'
+import struct, sys, zlib
+d = open(sys.argv[1], 'rb').read()
+assert d[:8] == b'\x89PNG\r\n\x1a\n'
+at, chunks = 8, {}
+while at < len(d):
+    n, kind = struct.unpack('>I4s', d[at:at + 8])
+    body = d[at + 8:at + 8 + n]
+    assert struct.unpack('>I', d[at + 8 + n:at + 12 + n])[0] == zlib.crc32(kind + body)
+    chunks[kind] = chunks.get(kind, b'') + body
+    at += 12 + n
+assert kind == b'IEND'
+assert struct.unpack('>IIBB', chunks[b'IHDR'][:10]) == (720, 364, 1, 3)
+x, y, unit = struct.unpack('>IIB', chunks[b'pHYs'])
+assert unit == 0 and abs((720 / x) / (364 / y) - 4 / 3) < 1e-9
+raw, pal = zlib.decompress(chunks[b'IDAT']), chunks[b'PLTE']
+assert len(raw) == 364 * 91 and pal == bytes((0x33, 0xff, 0x33, 0, 0, 0))
+def is_shot(path):
+    _, size, _, frame = open(path, 'rb').read().split(b'\n', 3)
+    if size != b'720 728':
+        return False
+    for line in range(364 - 28):          # not the last ones: the message
+        row = raw[line * 91 + 1:line * 91 + 91]
+        assert raw[line * 91] == 0
+        for px in range(720):
+            black = row[px >> 3] >> (7 - (px & 7)) & 1
+            if (frame[(line * 2 * 720 + px) * 3 + 1] == 0) != (black == 1):
+                return False
+    return True
+assert any(is_shot(path) for path in sys.argv[2:])
+EOF
+then
+    pass "capture: the PNG is the Lisa's screen, green, 4:3"
+else
+    fail capture "000008-lisa2.png isn't the Lisa's screen"
+fi
+
+# Disks from the web UI.
+card webdisks
+floppy "$OUT/webdisks/disks/one.dc42" 1
+floppy "$OUT/webdisks/disks/two.image" 2
+head -c 5175296 /dev/zero > "$OUT/webdisks/disks/five.raw"
+head -c 10350592 /dev/zero > "$OUT/webdisks/disks/blank.raw"
+python3 "$HERE/dc42.py" "$OUT/webdisks/disks/blank.raw" "$OUT/webdisks/disks/lisaem.dc42"
+rm "$OUT/webdisks/disks/blank.raw"
+echo junk > "$OUT/webdisks/disks/junk.dc42"
+head -c 100000 /dev/zero > "$OUT/webdisks/disks/zeros.dc42"
+run webdisks 60 "" "$(job 200 'media')$(job 220 'insert f0 | ./disks/one.dc42')$(job 240 'media')$(job 260 'insert f0 | ./disks/junk.dc42')$(job 280 'insert f0 | ./disks/zeros.dc42')$(job 300 'insert f0 | ./disks/lisaem.dc42')$(job 320 'insert hd | ./disks/two.image')$(job 340 'insert f1 | ./disks/two.image')$(job 360 'insert hd | ././disks//PROFILE.raw')$(job 380 'media')$(job 400 'insert f0 | ./disks/two.image')$(job 420 'eject f0')$(job 440 'eject f0')$(job 460 'insert hd | ./disks/five.raw')$(job 480 'insert hd | ./disks/lisaem.dc42')$(job 500 'media')$(job 520 'eject hd')$(job 540 'media')$(key $F12 560)$(printf '580 job eject f0\\n584 job-result\\n600 job-result\\n')620 shot closed.ppm\n630 quit\n"
+at() { grep -A1000 "$2" "$OUT/$1/log.txt" | grep 'job result' | head -1; }
+check_log webdisks '"id":"f0","name":"Floppy","kind":"floppy","inserted":false' "lists the empty floppy drive"
+check_log webdisks '"id":"hd","name":"Hard Disk","kind":"hard","inserted":true,"image":"\./disks/profile.raw"' "and the hard disk"
+check_log webdisks '"inserted":true,"image":"\./disks/one.dc42"' "puts a floppy in"
+check_log webdisks "job result: 409 It isn't a floppy image" "refuses a file that isn't an image"
+check_log webdisks "job result: 409 It is a hard disk image" "a hard disk isn't put in the floppy drive"
+check_log webdisks "job result: 409 It isn't a ProFile" "nor a floppy used as the hard disk"
+check_log webdisks "job result: 400 There is no such drive" "a Lisa 2 has no second floppy drive"
+check_log webdisks "job result: 409 It is already in: Hard Disk" "an image goes in one drive only"
+check_log webdisks '"image":"\./disks/lisaem.dc42"' "changes the hard disk to a LisaEm one"
+check_log webdisks "job result: 409 There is nothing in it" "ejects, and says when there is nothing to"
+check_log webdisks "hard disk ejected" "ejects the hard disk"
+no_log webdisks "stopped" "the Lisa runs on"
+check_file webdisks bmlisa.cfg "^harddisk=none" "the choice of hard disk is kept"
+if [ "$(grep -c '"image":"./disks/one.dc42"' "$OUT/webdisks/log.txt")" = 2 ]; then
+    pass "webdisks: the floppy that is in stays when another is refused"
+else
+    fail webdisks "a refused image took the floppy out"
+fi
+if [ "$(grep 'job result' "$OUT/webdisks/log.txt" | tail -2 | grep -c 'job result: 409')" -ge 1 ]; then
+    pass "webdisks: the menu closes for a request"
+else
+    fail webdisks "a request with the menu open got no answer"
+fi
+
+# Profiles: the Lisa as it is, then back, then one for each other hard disk.
+card profiles
+head -c 5175296 /dev/zero > "$OUT/profiles/disks/xenix.raw"
+floppy "$OUT/profiles/disks/boot.dc42" 3
+python3 -c "import sys; sys.stdout.buffer.write(bytes(range(64)))" > "$OUT/profiles/bmlisa.pram"
+cp "$OUT/profiles/bmlisa.pram" "$OUT/profiles/pram.before"
+run profiles 60 "" "$(job 200 'insert f0 | ./disks/boot.dc42')$(job 220 'create Office System')$(job 240 'profiles')$(job 260 'insert hd | ./disks/xenix.raw')$(job 280 'switch main')$(job 300 'media')$(job 320 'disks')$(job 340 'disks')$(job 360 'profiles')$(job 380 'switch office-system')$(job 400 'media')$(job 420 'delete office-system')$(job 440 'rename office-system | Xenix')$(job 460 'delete main')$(job 480 'switch main')$(job 500 'delete office-system')$(job 520 'switch office-system')$(job 540 'create  ')1200 shot rom.ppm\n1210 quit\n"
+check_log profiles '"running":"office-system"' "a new profile is the one running"
+check_log profiles '"name":"Office System","machine":"Lisa 2","tags":\[\],"disks":\[\{"drive":"Hard disk","image":"xenix.raw"\},\{"drive":"Floppy","image":"boot.dc42"\}\]' "with its hard disk and floppy"
+check_log profiles "job result: 200 .*\"f0\".*\"inserted\":false.*disks/profile\.raw" "Main keeps its own disks"
+check_log profiles "job result: 200 .*boot\.dc42.*disks/xenix\.raw" "back in the profile: its floppy and hard disk"
+check_log profiles "job result: 200 Every hard disk image .* has a profile already" "no profile for a disk that has one"
+check_log profiles "job result: 409 The running profile can't be deleted" "the running one isn't deleted"
+check_log profiles "job result: 409 Main can't be deleted" "nor Main"
+check_log profiles "job result: 409 There is no such profile" "a deleted one is gone"
+no_log profiles "stopped" "the Lisa runs on"
+has_colour profiles rom 255 255 255 "the boot ROM runs after the changes"
+if [ ! -e "$OUT/profiles/profiles/office-system" ] && [ -e "$OUT/profiles/disks/xenix.raw" ]; then
+    pass "profiles: its folder is deleted, its disks are kept"
+else
+    fail profiles "the deleted profile's folder is there, or its disk isn't"
+fi
+if cmp -s "$OUT/profiles/bmlisa.pram" "$OUT/profiles/pram.before"; then
+    pass "profiles: Main's parameter memory is kept"
+else
+    fail profiles "Main's bmlisa.pram changed"
+fi
+
+# Each with its own parameter memory, at the next boot too; one for each hard
+# disk; one whose hard disk has gone starts without, with the menu there.
+card profileboot
+head -c 5175296 /dev/zero > "$OUT/profileboot/disks/Workshop 3.0.raw"
+head -c 5000 /dev/zero > "$OUT/profileboot/disks/other.raw"
+cp "$OUT/profileboot/disks/Workshop 3.0.raw" "$OUT/profileboot/disks/twin.raw"
+python3 "$HERE/dc42.py" "$OUT/profileboot/disks/twin.raw" "$OUT/profileboot/disks/twin.dc42"
+mkdir -p "$OUT/profileboot/profiles/xenix" "$OUT/profileboot/profiles/gone"
+printf 'profile=xenix\n' > "$OUT/profileboot/profiles/active.txt"
+printf 'name=SCO Xenix\n' > "$OUT/profileboot/profiles/xenix/profile.txt"
+head -c 10350592 /dev/zero > "$OUT/profileboot/disks/xenix.raw"
+printf 'machine=lisa2\nharddisk=disks/xenix.raw\nfloppy=\nmonitor=amber\n' > "$OUT/profileboot/profiles/xenix/bmlisa.cfg"
+python3 -c "import sys; sys.stdout.buffer.write(bytes(range(64, 128)))" > "$OUT/profileboot/profiles/xenix/bmlisa.pram"
+cp "$OUT/profileboot/profiles/xenix/bmlisa.pram" "$OUT/profileboot/pram.before"
+printf 'name=Gone\n' > "$OUT/profileboot/profiles/gone/profile.txt"
+printf 'machine=lisa2\nharddisk=disks/gone.raw\n' > "$OUT/profileboot/profiles/gone/bmlisa.cfg"
+run profileboot 60 "" "600 shot rom.ppm\n$(job 610 'disks')$(job 630 'profiles')$(job 650 'switch gone')$(job 670 'create Copy')700 quit\n"
+check_log profileboot "BMLisa: profile SCO Xenix" "starts the profile in active.txt"
+check_log profileboot "parameter memory from \./profiles/xenix/bmlisa\.pram" "with its own parameter memory"
+check_log profileboot "hard disk \./disks/xenix\.raw" "and its hard disk"
+has_colour profileboot rom 255 178 0 "and its amber screen"
+check_log profileboot "job result: 200 3 new profiles" "makes one for each other hard disk"
+check_log profileboot '"id":"workshop-3-0","name":"Workshop 3.0"' "named after its image"
+check_log profileboot '"id":"twin-raw","name":"twin\.raw"' "two images with one name get their file types,"
+check_log profileboot '"id":"twin-dc42","name":"twin\.dc42"' "both of them"
+no_log profileboot '"name":"other"' "but not for a file that isn't a hard disk"
+check_log profileboot "job result: 409 Its hard disk, gone\.raw, isn't there" "refuses one whose hard disk has gone"
+if cmp -s "$OUT/profileboot/profiles/copy/bmlisa.pram" "$OUT/profileboot/pram.before"; then
+    pass "profileboot: a new profile has a copy of the parameter memory"
+else
+    fail profileboot "the new profile's parameter memory isn't a copy"
+fi
+printf 'profile=gone\n' > "$OUT/profileboot/profiles/active.txt"
+run profileboot 60 "" "$(key $F12 200)$(printf '230 shot menu.ppm\\n')$(key $ESC 240)$(job 260 'media')300 quit\n"
+check_log profileboot "no hard disk" "at boot, one whose hard disk has gone starts without"
+no_log profileboot "stopped" "and the Lisa runs"
+has_colour profileboot menu 255 129 0 "the menu opens"
+if [ ! -e "$OUT/profileboot/disks/gone.raw" ]; then
+    pass "profileboot: no blank hard disk made for it"
+else
+    fail profileboot "a blank gone.raw was made"
+fi
+printf 'profile=nowhere\n' > "$OUT/profileboot/profiles/active.txt"
+run profileboot 60 "" "200 quit\n"
+check_log profileboot "Profile nowhere can't be read: started Main" "a profile that isn't there: Main"
+# Another model needs a reboot (202).
+if [ -f "$ROMS/L175REVC.bin" ]; then
+    card profilemodel
+    mkdir -p "$OUT/profilemodel/profiles/one"
+    printf 'name=One\n' > "$OUT/profilemodel/profiles/one/profile.txt"
+    printf 'machine=lisa1\nharddisk=none\n' > "$OUT/profilemodel/profiles/one/bmlisa.cfg"
+    run profilemodel 60 "" "$(job 200 'switch one')400 quit\n"
+    check_log profilemodel "job result: 202" "another model asks for a reboot"
+    check_log profilemodel "Rebooting" "and gets it"
+    run profilemodel 60 "" "$(job 200 'media')300 quit\n"
+    check_log profilemodel "Lisa 1, ROMs" "and starts as it"
+    check_log profilemodel '"id":"f1","name":"Lower Floppy"' "with two floppy drives"
+fi
+
+# The network menu's clock: F12, Network (nine down), Sync Time Now.
+card clock
+BMLISA_IP=192.0.2.1 run clock 60 "network=ethernet" "$(key $F12 100)$(downs 9 120)$(key $ENTER 170)190 shot before.ppm\n$(downs 8 200)$(key $ENTER 250)265 shot syncing.ppm\n400 shot after.ppm\n410 quit\n"
+check_log clock "clock sync asked for" "Sync Time Now asks for the time"
+differ clock syncing after
+
+# What the Lisa writes to a floppy is on the card before it is ejected.
+# (The boot ROM only reads, so test_floppy.cpp writes; the simulator's image
+# is just compared after a reboot.)
+card floppysafe
+floppy "$OUT/floppysafe/write.dc42" 9
+if "$HERE/build/test_floppy" "$OUT/floppysafe/write.dc42" > "$OUT/floppysafe/write.txt"; then
+    pass "floppysafe: written straight to the image"
+else
+    fail floppysafe "$(cat "$OUT/floppysafe/write.txt")"
+fi
+floppy "$OUT/floppysafe/disks/a.dc42" 5
+cp "$OUT/floppysafe/disks/a.dc42" "$OUT/floppysafe/a.before"
+run floppysafe 60 "floppy=disks/a.dc42" "300 webui reboot\n400 quit\n"
+check_log floppysafe "Rebooting" "reboots with a floppy in"
+if python3 - "$OUT/floppysafe/disks/a.dc42" "$OUT/floppysafe/a.before" <<'EOF'
+import sys
+a, b = (open(p, 'rb').read() for p in sys.argv[1:])
+assert a[:72] == b[:72] and a[84:] == b[84:] and a[72:80] != b[72:80]
+EOF
+then
+    pass "floppysafe: the floppy is whole, its checksums written"
+else
+    fail floppysafe "the floppy's image isn't right after a reboot"
+fi
+
+# The updater (tools/update/test/run_tests.py tests more of it): a card with
+# version 0.0.1's files, one of them changed, and a zip with 99.0.0's.
+if [ "$(python3 "$ROOT/tools/update/updater_cfg.py" kernel)" = yes ]; then
+    card update
+    mkdir -p "$OUT/update-new/disks" "$OUT/update-old"
+    echo "old kernel" > "$OUT/update/kernel_2712.img"
+    echo "old readme" > "$OUT/update/README.txt"
+    echo "disable_overscan=1" > "$OUT/update/config.txt"
+    : > "$OUT/update-history.txt"
+    gen() { python3 "$ROOT/tools/update/gen_update_manifest.py" "$@" --history "$OUT/update-history.txt" > /dev/null; }
+    cp "$OUT/update"/*.img "$OUT/update"/*.txt "$OUT/update-old/"
+    gen release --stage "$OUT/update-old" --version v0.0.1 --update-history
+    echo "gpu_mem=64" >> "$OUT/update/config.txt"
+    echo "new kernel" > "$OUT/update-new/kernel_2712.img"
+    echo "new readme" > "$OUT/update-new/README.txt"
+    echo "disable_overscan=0" > "$OUT/update-new/config.txt"
+    echo "disks go here" > "$OUT/update-new/disks/README.txt"
+    gen package --stage "$OUT/update-new" --version v99.0.0 --out "$OUT/update/bmlisa-update.zip"
+    # Not now (one up from the last row): the Lisa starts, nothing changes.
+    run update 60 "" "100 shot list.ppm\n110 job insert f0 | disks/a.dc42\n150 job-result\n152 job media\n156 job-result\n$(key $PGDN 160)170 shot end.ppm\n$(key $UP 175)$(key $ENTER 185)500 quit\n"
+    check_log update "update: /bmlisa-update\.zip found" "a waiting update is found"
+    check_log update "job result: 409" "no disks from the web UI on its screen"
+    check_log update "job result: 200" "but the list of drives"
+    check_log update "Lisa 2, ROMs" "Not Now starts the Lisa"
+    if [ -e "$OUT/update/bmlisa-update.zip" ]; then
+        pass "update: the zip stays for next time"
+    else
+        fail update "the zip has gone after Not Now"
+    fi
+    check_file update kernel_2712.img "^old kernel" "Not Now changes nothing"
+    # Update now (another one up), and yes.
+    run update 60 "" "$(key $PGDN 100)$(key $UP 110)$(key $UP 120)$(key $ENTER 130)150 shot sure.ppm\n$(key $ENTER 160)300 shot done.ppm\n$(key $ENTER 310)700 quit\n"
+    check_log update "[Rr]eboot" "then it reboots"
+    check_file update kernel_2712.img "^new kernel" "the new kernel"
+    check_file update README.txt "^new readme" "and files"
+    check_file update disks/README.txt "disks go here" "and a new one"
+    check_file update config.txt "^gpu_mem=64" "a changed file is kept"
+    check_file update backup/kernel/vdev/kernel_2712.img "^old kernel" "the old kernel is backed up"
+    if [ -e "$OUT/update/bmlisa-update.zip" ] || [ -e "$OUT/update/update_tmp" ]; then
+        fail update "the zip or update_tmp is still there"
+    else
+        pass "update: the zip and its working files are gone"
+    fi
+fi
 
 # ---- The Lisa Office System ---------------------------------------------------
 

@@ -36,3 +36,6 @@ docs/a*/*.md
 .claude/launch.json
 .DS_Store
 tools/bigalloc/build/
+tools/cardcache/build/
+
+__pycache__/
